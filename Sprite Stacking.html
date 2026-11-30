@@ -1,0 +1,5202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sprite Stack Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  /* ==========================================================================
+     Design Tokens — Graphite Light Neutral Ramp & Drafting Teal Accent
+     ========================================================================== */
+  :root {
+    --bg: #fafafa;
+    --surface: rgba(255, 255, 255, 0.94);
+    --surface-solid: #ffffff;
+    --surface-raised: #f4f4f5;
+    --border: rgba(23, 23, 23, 0.09);
+    --border-strong: rgba(23, 23, 23, 0.16);
+    --text: #171717;
+    --text-secondary: #525252;
+    --text-muted: #737373;
+    --accent: #0f766e;
+    --accent-hover: #115e59;
+    --sidebar-w: 320px;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --font-sans: "IBM Plex Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+  }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 400 13px/1.4 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ==========================================================================
+     Stage & Neutral Drafting Grid
+     ========================================================================== */
+  #stage {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: var(--sidebar-w);
+    background: var(--stage-bg, var(--bg));
+    transition: background-color 180ms var(--ease), right 200ms var(--ease);
+    cursor: grab;
+    touch-action: none;
+  }
+  body.sidebar-collapsed #stage,
+  body.chromeless #stage {
+    right: 0;
+  }
+  #stage.dragging-item { cursor: grabbing; }
+  #stage.panning { cursor: move; }
+
+  canvas#view {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    display: block;
+  }
+
+  .stage-grid-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: var(--sidebar-w);
+    pointer-events: none;
+    z-index: 1;
+    transition: right 200ms var(--ease);
+    background-image:
+      linear-gradient(to right, rgba(23, 23, 23, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(23, 23, 23, 0.035) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(circle at 50% 48%, black 24%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at 50% 48%, black 24%, transparent 78%);
+  }
+  body.sidebar-collapsed .stage-grid-overlay,
+  body.chromeless .stage-grid-overlay {
+    right: 0;
+  }
+
+  /* ==========================================================================
+     Floating Top & Bottom Stage Toolbars
+     ========================================================================== */
+  .hud-top {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    right: calc(var(--sidebar-w) + 14px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 10;
+    transition: opacity 180ms var(--ease), transform 180ms var(--ease), right 200ms var(--ease);
+  }
+  body.sidebar-collapsed .hud-top {
+    right: 14px;
+  }
+
+  .hud-bottom {
+    position: fixed;
+    bottom: 14px;
+    left: calc((100vw - var(--sidebar-w)) * 0.5);
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 10;
+    max-width: calc(100vw - var(--sidebar-w) - 28px);
+    transition: opacity 180ms var(--ease), transform 180ms var(--ease), left 200ms var(--ease), max-width 200ms var(--ease);
+  }
+  body.sidebar-collapsed .hud-bottom,
+  body.chromeless .hud-bottom {
+    left: 50%;
+    max-width: calc(100vw - 28px);
+  }
+
+  body.chromeless .hud-top,
+  body.chromeless .hud-bottom,
+  body.chromeless .hint {
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.chromeless .hud-top { transform: translateY(-8px); }
+  body.chromeless .hud-bottom { transform: translate(-50%, 8px); }
+
+  .toolbar {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.06);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .hud-bottom .toolbar {
+    padding: 4px 10px;
+    gap: 10px;
+  }
+
+  /* ==========================================================================
+     Docked Right Options Sidebar
+     ========================================================================== */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--sidebar-w);
+    background: var(--surface-solid);
+    border-left: 1px solid var(--border);
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.04);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    transition: transform 200ms var(--ease);
+  }
+  body.sidebar-collapsed .sidebar,
+  body.chromeless .sidebar {
+    transform: translateX(100%);
+  }
+
+  .sb-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .sb-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .sb-badge {
+    font: 500 10px/1 var(--font-mono);
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: var(--surface-raised);
+    color: var(--accent);
+    border: 1px solid var(--border);
+  }
+
+  .sb-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex-shrink: 0;
+  }
+  .sb-tabs button {
+    height: 28px;
+    font-size: 12px;
+    border-radius: 7px;
+  }
+  .sb-tabs button[aria-selected="true"] {
+    background: var(--surface-solid);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px var(--border-strong);
+  }
+
+  .sb-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .sb-pane {
+    display: none;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .sb-pane.active {
+    display: flex;
+  }
+
+  .sb-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 2px;
+  }
+
+  /* ==========================================================================
+     Buttons, Icons & Interactive Controls
+     ========================================================================== */
+  button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font: 500 12.5px/1 var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background-color 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
+  }
+
+  button:hover {
+    background: var(--surface-raised);
+    color: var(--text);
+  }
+
+  button:active {
+    transform: scale(0.98);
+  }
+
+  button[aria-pressed="true"] {
+    background: var(--surface-raised);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+
+  button.primary-btn {
+    background: var(--text);
+    color: #ffffff;
+  }
+
+  button.primary-btn:hover {
+    background: #262626;
+    color: #ffffff;
+  }
+
+  button.accent-btn {
+    background: var(--accent);
+    color: #ffffff;
+  }
+  button.accent-btn:hover {
+    background: var(--accent-hover);
+    color: #ffffff;
+  }
+
+  button.secondary-btn {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    color: var(--text);
+  }
+
+  button.secondary-btn:hover {
+    background: var(--surface-raised);
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .divider {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    flex-shrink: 0;
+  }
+
+  .ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .ctrl span {
+    color: var(--text);
+    font: 400 11.5px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    min-width: 30px;
+    text-align: right;
+  }
+
+  /* ==========================================================================
+     Minimal Hairline Sliders & Checkboxes
+     ========================================================================== */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    height: 16px;
+    width: 96px;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+    --slider-fill: #171717;
+    --pct: 50%;
+  }
+
+  .hud-bottom input[type="range"] {
+    width: 58px;
+  }
+
+  #pdlg input[type="range"] {
+    width: 120px;
+  }
+
+  input[type="range"]:hover,
+  input[type="range"]:active,
+  input[type="range"]:focus-visible {
+    --slider-fill: var(--accent);
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--slider-fill, #171717) 0%,
+      var(--slider-fill, #171717) var(--pct, 50%),
+      rgba(23, 23, 23, 0.14) var(--pct, 50%),
+      rgba(23, 23, 23, 0.14) 100%
+    );
+    transition: background-color 150ms var(--ease);
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #171717;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(23, 23, 23, 0.22);
+    margin-top: -4px;
+    transition: background-color 150ms var(--ease), box-shadow 150ms var(--ease), transform 150ms var(--ease);
+  }
+
+  input[type="range"]:hover::-webkit-slider-thumb,
+  input[type="range"]:active::-webkit-slider-thumb {
+    background: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+
+  input[type="range"]::-moz-range-track {
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--slider-fill, #171717) 0%,
+      var(--slider-fill, #171717) var(--pct, 50%),
+      rgba(23, 23, 23, 0.14) var(--pct, 50%),
+      rgba(23, 23, 23, 0.14) 100%
+    );
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #171717;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(23, 23, 23, 0.22);
+    box-sizing: border-box;
+    transition: background-color 150ms var(--ease), box-shadow 150ms var(--ease), transform 150ms var(--ease);
+  }
+
+  input[type="range"]:hover::-moz-range-thumb,
+  input[type="range"]:active::-moz-range-thumb {
+    background: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+
+  input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid rgba(23, 23, 23, 0.22);
+    background: #ffffff;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: middle;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 10px 10px;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
+  }
+
+  input[type="checkbox"]:hover {
+    border-color: rgba(23, 23, 23, 0.42);
+  }
+
+  input[type="checkbox"]:checked {
+    background-color: var(--accent);
+    border-color: var(--accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.5 5 9l4.5-6'/%3E%3C/svg%3E");
+  }
+
+  input[type="checkbox"]:checked:hover {
+    background-color: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  /* Reveal HUD Button when Chromeless */
+  #showHudBtn {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 25;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.06);
+    display: none;
+  }
+
+  body.chromeless #showHudBtn {
+    display: inline-flex;
+  }
+
+  /* ==========================================================================
+     Sidebar Row Helpers & Cards
+     ========================================================================== */
+  .pop-target-tag {
+    font: 500 11px/1 var(--font-mono);
+    color: var(--accent);
+  }
+
+  .pop-sep {
+    height: 1px;
+    background: var(--border);
+    margin: 2px 0;
+  }
+
+  .pop-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 24px;
+    font-size: 12.5px;
+    color: var(--text);
+    font-weight: 400;
+  }
+
+  .pop-row-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pop-val {
+    font: 400 11.5px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    min-width: 32px;
+    text-align: right;
+  }
+
+  .pop-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .export-btn {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    color: var(--text);
+    font-weight: 400;
+    font-size: 12.5px;
+    justify-content: space-between;
+  }
+
+  .export-btn:hover {
+    background: var(--surface-solid);
+    border-color: var(--border-strong);
+  }
+
+  .export-btn small {
+    color: var(--text-muted);
+    font: 400 11px/1 var(--font-mono);
+  }
+
+  .seg-group {
+    display: inline-flex;
+    background: var(--surface-raised);
+    padding: 2px;
+    gap: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+
+  .seg-group button {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 6px;
+    color: var(--text-secondary);
+  }
+
+  .seg-group button[aria-pressed="true"] {
+    background: var(--surface-solid);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  .papercraft-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .papercraft-preview-wrap {
+    width: 100%;
+    height: 118px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+  .papercraft-preview-wrap canvas {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  select.sb-select {
+    font: 400 11.5px/1 var(--font-sans);
+    height: 26px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    color: var(--text);
+  }
+
+  /* ==========================================================================
+     Panel Assignment & Background Modal
+     ========================================================================== */
+  .pdlg-back {
+    position: fixed;
+    inset: 0;
+    background: rgba(23, 23, 23, 0.4);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    display: none;
+    place-items: center;
+    z-index: 60;
+    padding: 16px;
+  }
+
+  .pdlg-back.open {
+    display: grid;
+  }
+
+  .pdlg {
+    width: min(880px, 100%);
+    max-height: 92vh;
+    overflow-y: auto;
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    font-size: 13px;
+  }
+
+  .pdlg h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .pdlg small {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .pdlg-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  @media (max-width: 760px) {
+    .pdlg-body { grid-template-columns: 1fr; }
+  }
+
+  .pdlg-sheet {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: repeating-conic-gradient(#e4e4e7 0% 25%, #fafafa 0% 50%) 0 0 / 16px 16px;
+  }
+
+  .pdlg-sheet canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .pdlg-sheet.picking canvas {
+    cursor: crosshair;
+  }
+
+  .pdlg-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .pdlg-sec h4 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .pdlg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pdlg-row label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--text);
+  }
+
+  .pdlg-roles {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .pdlg-role {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--bg);
+  }
+
+  .pdlg-role b {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .pdlg-role canvas {
+    width: 100%;
+    height: 76px;
+    object-fit: contain;
+    border-radius: 4px;
+    background: repeating-conic-gradient(#e4e4e7 0% 25%, #fafafa 0% 50%) 0 0 / 12px 12px;
+    image-rendering: pixelated;
+  }
+
+  .pdlg select {
+    font: 400 12px/1 var(--font-sans);
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    color: var(--text);
+  }
+
+  .pdlg-swatch {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    display: inline-block;
+    vertical-align: middle;
+  }
+
+  .pdlg-btns {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .pdlg-btns button {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    color: var(--text);
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+
+  .pdlg-btns button:hover {
+    background: var(--surface-raised);
+  }
+
+  .pdlg-btns button.go {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+  }
+
+  .pdlg-btns button.go:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .pdlg button.mini {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .pdlg button.mini.on {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+  }
+
+  /* ==========================================================================
+     Drop Overlay & Quiet Keycap Hint Bar
+     ========================================================================== */
+  .drop-overlay {
+    position: fixed;
+    inset: 16px;
+    border-radius: 16px;
+    border: 2px dashed var(--accent);
+    background: rgba(250, 250, 250, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: none;
+    place-items: center;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+    z-index: 40;
+    pointer-events: none;
+  }
+
+  body.drag-over .drop-overlay {
+    display: grid;
+  }
+
+  .hint {
+    position: fixed;
+    bottom: 58px;
+    left: calc((100vw - var(--sidebar-w)) * 0.5);
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 400 11.5px/1 var(--font-sans);
+    color: var(--text-muted);
+    pointer-events: none;
+    white-space: nowrap;
+    transition: opacity 180ms var(--ease), left 200ms var(--ease);
+    z-index: 5;
+  }
+  body.sidebar-collapsed .hint {
+    left: 50%;
+  }
+
+  .hint kbd {
+    display: inline-flex;
+    align-items: center;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  @media (max-width: 820px) {
+    :root { --sidebar-w: 290px; }
+    .hint { display: none; }
+    .hud-bottom input[type="range"] { width: 44px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div class="stage-grid-overlay"></div>
+  <canvas id="view"></canvas>
+</div>
+
+<!-- Panel Assignment & Background Modal -->
+<div class="pdlg-back" id="pdlgBack">
+  <div class="pdlg" id="pdlg">
+    <div class="pdlg-row">
+      <h3>Panels and background</h3>
+      <button class="mini" id="pdlgClose">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        Close
+      </button>
+    </div>
+    <small>The numbered boxes are the 4 panels found in your sheet. Choose which panel feeds each face of the 3D model. Correspondence gap filling automatically interpolates hollow seams and missing inner volume.</small>
+    <div class="pdlg-body">
+      <div class="pdlg-sec">
+        <h4>Detected sheet (background removed)</h4>
+        <div class="pdlg-sheet" id="pdlgSheet"><canvas id="pdlgCanvas" width="10" height="10"></canvas></div>
+        <small id="pdlgStatus"></small>
+      </div>
+      <div class="pdlg-sec">
+        <h4>Background removal</h4>
+        <div class="pdlg-row">
+          <label><input type="checkbox" id="pdlgBgOn" checked /> Remove background</label>
+          <span class="pop-row-controls">
+            <span class="pdlg-swatch" id="pdlgSwatch" title="Background colour"></span>
+            <button class="mini" id="pdlgPick">Pick colour</button>
+          </span>
+        </div>
+        <div class="pdlg-row">
+          <span>Tolerance</span>
+          <span class="pop-row-controls">
+            <input type="range" id="pdlgTol" min="4" max="90" step="2" value="28" />
+            <span id="pdlgTolOut" class="pop-val" style="min-width:24px">28</span>
+          </span>
+        </div>
+        <div class="pdlg-row">
+          <label title="Strips guide-sheet frame outlines, divider lines, corner dots and the blank inside each frame">
+            <input type="checkbox" id="pdlgFrames" checked /> Auto-remove template frames
+          </label>
+        </div>
+        <div class="pdlg-row">
+          <label title="Also removes background-coloured pockets that are enclosed, such as inside a handle">
+            <input type="checkbox" id="pdlgHoles" /> Also remove enclosed gaps (handles, loops)
+          </label>
+        </div>
+        <h4 style="margin-top:4px">Face assignment</h4>
+        <div class="pdlg-roles" id="pdlgRoles"></div>
+        <div class="pdlg-row">
+          <span>Proportions from</span>
+          <select id="pdlgDims">
+            <option value="top">Top + Side view</option>
+            <option value="front">Front + Side view</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="pdlg-btns">
+      <button id="pdlgAuto">Auto-detect</button>
+      <button id="pdlgSwapTS" title="Swap the Front and Back panels">Swap Front and Back</button>
+      <button class="go" id="pdlgApply">Apply and carve</button>
+    </div>
+  </div>
+</div>
+
+<div class="drop-overlay">Drop a 4-view sheet, sprite strip, or object image to carve into 3D voxels</div>
+
+<button id="showHudBtn" title="Show HUD & Sidebar (H)">
+  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+  Panel
+</button>
+
+<!-- Top Floating Stage Toolbars -->
+<div class="hud-top">
+  <div class="toolbar" id="modelPill" role="group" aria-label="Models">
+    <button data-model="newsbox" aria-pressed="true"><span class="dot" style="background:#2563eb"></span>News Box</button>
+    <button data-model="pouch" aria-pressed="false"><span class="dot" style="background:#84cc16"></span>Drink Pouch</button>
+    <button data-model="cash" aria-pressed="false"><span class="dot" style="background:#94a3b8"></span>Cash Stack</button>
+    <button data-model="template" aria-pressed="false"><span class="dot" style="background:#f59e0b"></span>Template</button>
+    <button data-model="all" aria-pressed="false">All models</button>
+  </div>
+
+  <div class="toolbar" role="group" aria-label="View mode">
+    <button data-mode="turntable" aria-pressed="true">3D</button>
+    <button data-mode="scan" aria-pressed="false">Scan</button>
+    <button data-mode="exploded" aria-pressed="false">Explode</button>
+    <button data-mode="views" aria-pressed="false">4-views</button>
+  </div>
+
+  <div class="toolbar">
+    <button id="uploadBtn" class="primary-btn" title="Upload image to carve into 3D sprite stack">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+      Upload
+    </button>
+    <button id="toggleSidebarBtn" aria-pressed="true" title="Toggle Options Sidebar">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+      Sidebar
+    </button>
+    <button id="hideHudBtn" title="Hide HUD (H)">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+    </button>
+  </div>
+</div>
+
+<!-- Docked Right Options Sidebar -->
+<aside class="sidebar" id="sideBar" aria-label="Studio Options">
+  <div class="sb-header">
+    <div class="sb-brand">
+      <span>Sprite Stack Studio</span>
+      <span class="sb-badge">360°</span>
+    </div>
+    <span id="exportTargetTag" class="pop-target-tag">News Box</span>
+  </div>
+
+  <div class="sb-tabs" role="tablist">
+    <button id="tabCarveBtn" role="tab" aria-selected="true" data-sb-tab="carve">Carve</button>
+    <button id="tabRenderBtn" role="tab" aria-selected="false" data-sb-tab="render">Camera & FX</button>
+    <button id="tabExportBtn" role="tab" aria-selected="false" data-sb-tab="export">Export</button>
+  </div>
+
+  <div class="sb-body">
+    <!-- TAB 1: IMAGE-TO-3D CARVING & CORRESPONDENCE GAP FILL -->
+    <div class="sb-pane active" id="pane-carve">
+      <div class="sb-section-title">Image to 3D Carve</div>
+      <div class="pop-row">
+        <span>Carve mode</span>
+        <div class="seg-group" role="group" aria-label="Carve mode">
+          <button data-carve-mode="auto" aria-pressed="true">Auto</button>
+          <button data-carve-mode="4view" aria-pressed="false">4-view</button>
+          <button data-carve-mode="sculpt" aria-pressed="false">Sculpt</button>
+          <button data-carve-mode="strip" aria-pressed="false">Strip</button>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Slices</span>
+        <div class="pop-row-controls">
+          <input id="carveSlicesRange" type="range" min="16" max="1024" step="8" value="120" />
+          <span class="pop-val" id="carveSlicesOut">120</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Palette</span>
+        <div class="pop-row-controls">
+          <input id="carveColorsRange" type="range" min="8" max="64" step="4" value="28" />
+          <span class="pop-val" id="carveColorsOut">28</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>BG tolerance</span>
+        <div class="pop-row-controls">
+          <input id="carveBgRange" type="range" min="4" max="72" step="2" value="28" />
+          <span class="pop-val" id="carveBgOut">28</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Round lathe</span>
+        <input id="carveRoundChk" type="checkbox" />
+      </div>
+      <div class="pop-row">
+        <span title="Packs hollow interior cavities and vertical slice steps into a solid 3D block so it never looks like thin paper cards">Solid 3D packing</span>
+        <input id="solidPackChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Fill extra gaps</span>
+        <input id="fillGapsChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Gap fill passes</span>
+        <div class="pop-row-controls">
+          <input id="fillGapPassesRange" type="range" min="1" max="6" step="1" value="3" />
+          <span class="pop-val" id="fillGapPassesOut">3</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Symmetry correspondence</span>
+        <input id="fillSymmetryChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Current model</span>
+        <button id="applyGapFillBtn" class="secondary-btn">Fill Gaps Now</button>
+      </div>
+      <div class="pop-row">
+        <span>Panels and background</span>
+        <button id="panelDlgBtn" class="secondary-btn">Configure</button>
+      </div>
+      <div class="pop-row">
+        <span>Template guide strip</span>
+        <button id="dlTplBtn" class="secondary-btn">Download PNG</button>
+      </div>
+    </div>
+
+    <!-- TAB 2: 360° CAMERA ROTATION, SHADING & POST-FX -->
+    <div class="sb-pane" id="pane-render">
+      <div class="sb-section-title">360° Camera & Model Rotation</div>
+      <div class="pop-row">
+        <span>Horizontal orbit</span>
+        <div class="pop-row-controls">
+          <input id="sbYawRange" type="range" min="0" max="360" value="34" />
+          <span class="pop-val" id="sbYawOut">34°</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Vertical tilt (360°)</span>
+        <div class="pop-row-controls">
+          <input id="pitchRange" type="range" min="0" max="360" value="62" />
+          <span class="pop-val" id="pitchOut">62°</span>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Auto-spin vertical</span>
+        <input id="spinVertChk" type="checkbox" />
+      </div>
+      <div class="pop-row">
+        <span>Model H-Rot <small id="rotModelTag" class="pop-target-tag">(News Box)</small></span>
+        <div class="pop-row-controls">
+          <input id="modelRotRange" type="range" min="0" max="360" value="0" style="width:62px" />
+          <span class="pop-val" id="modelRotOut" style="min-width:28px">0°</span>
+          <button id="modelRotStepBtn" class="secondary-btn" title="Rotate model +90° horizontally" style="height:22px;padding:0 5px;font-size:10.5px">+90°</button>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Model V-Rot</span>
+        <div class="pop-row-controls">
+          <input id="modelPitchRange" type="range" min="0" max="360" value="0" style="width:62px" />
+          <span class="pop-val" id="modelPitchOut" style="min-width:28px">0°</span>
+          <button id="modelPitchStepBtn" class="secondary-btn" title="Rotate model +90° vertically" style="height:22px;padding:0 5px;font-size:10.5px">+90°</button>
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Camera FOV</span>
+        <div class="pop-row-controls">
+          <input id="fovRange" type="range" min="0" max="100" value="22" />
+          <span class="pop-val" id="fovOut">22</span>
+        </div>
+      </div>
+
+      <div class="pop-sep"></div>
+      <div class="sb-section-title">Lighting & Post-Processing</div>
+      <div class="pop-row">
+        <span>Depth of field</span>
+        <div class="pop-row-controls">
+          <input id="dofRange" type="range" min="10" max="100" value="55" style="width:76px" />
+          <input id="dofChk" type="checkbox" checked />
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Time of day</span>
+        <input id="timeRange" type="range" min="0" max="100" value="12" />
+      </div>
+      <div class="pop-row">
+        <span>Sun azimuth</span>
+        <input id="sunRange" type="range" min="0" max="360" value="135" />
+      </div>
+      <div class="pop-row">
+        <span>Surface micro-texture</span>
+        <input id="texChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>3D ground plane</span>
+        <input id="planeChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Floor reflection</span>
+        <input id="reflChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Specular bloom</span>
+        <div class="pop-row-controls">
+          <input id="bloomRange" type="range" min="10" max="100" value="65" style="width:76px" />
+          <input id="bloomChk" type="checkbox" checked />
+        </div>
+      </div>
+      <div class="pop-row">
+        <span>Directional shading</span>
+        <input id="lightChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Projected shadow</span>
+        <input id="shadowChk" type="checkbox" checked />
+      </div>
+      <div class="pop-row">
+        <span>Pixel outline</span>
+        <input id="outlineChk" type="checkbox" />
+      </div>
+      <div class="pop-row">
+        <span>Stage layout</span>
+        <button id="resetPosBtn" class="secondary-btn">Reset view</button>
+      </div>
+    </div>
+
+    <!-- TAB 3: SPRITE, 3D MESH & ADJUSTABLE PAPERCRAFT EXPORT -->
+    <div class="sb-pane" id="pane-export">
+      <div class="sb-section-title">Papercraft Net (Adjustable)</div>
+      <div class="papercraft-card">
+        <div class="papercraft-preview-wrap" title="Live preview of printable papercraft layout">
+          <canvas id="paperPreviewCanvas" width="260" height="110"></canvas>
+        </div>
+        <div class="pop-row">
+          <span>Layout mode</span>
+          <select id="paperModeSelect" class="sb-select">
+            <option value="box">3D Box Net (6 Faces)</option>
+            <option value="layers">Stacked Slice Layers</option>
+            <option value="hybrid">Box Net + Core Slices</option>
+          </select>
+        </div>
+        <div class="pop-row">
+          <span>Target part</span>
+          <select id="paperPartSelect" class="sb-select">
+            <option value="all">All Parts (Global)</option>
+            <option value="top">Top Face</option>
+            <option value="bottom">Bottom Face</option>
+            <option value="front">Front Face</option>
+            <option value="back">Back Face</option>
+            <option value="left">Left Face</option>
+            <option value="right">Right Face</option>
+          </select>
+        </div>
+        <div class="pop-row">
+          <span>Part scale</span>
+          <div class="pop-row-controls">
+            <input id="paperPartScaleRange" type="range" min="50" max="200" step="5" value="100" />
+            <span class="pop-val" id="paperPartScaleOut">100%</span>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Slice step</span>
+          <div class="pop-row-controls">
+            <input id="paperSliceStepRange" type="range" min="1" max="12" step="1" value="2" />
+            <span class="pop-val" id="paperSliceStepOut">2</span>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Glue tabs (px)</span>
+          <div class="pop-row-controls">
+            <input id="paperTabRange" type="range" min="0" max="24" step="2" value="10" />
+            <span class="pop-val" id="paperTabOut">10</span>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Part gap (px)</span>
+          <div class="pop-row-controls">
+            <input id="paperGapRange" type="range" min="4" max="36" step="2" value="12" />
+            <span class="pop-val" id="paperGapOut">12</span>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Fold & cut guides</span>
+          <input id="paperGuidesChk" type="checkbox" checked />
+        </div>
+        <div class="pop-row">
+          <span>Part labels</span>
+          <input id="paperLabelsChk" type="checkbox" checked />
+        </div>
+        <button id="exportPapercraftBtn" class="accent-btn" style="width:100%;height:32px;margin-top:2px">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
+          Export Papercraft Sheet (.png)
+        </button>
+      </div>
+
+      <div class="pop-sep"></div>
+      <div class="sb-section-title">Sprite & Image Export</div>
+      <div class="pop-row">
+        <span>Resolution</span>
+        <div class="seg-group" role="group" aria-label="Export scale">
+          <button data-exp-scale="1" aria-pressed="false">1x</button>
+          <button data-exp-scale="4" aria-pressed="false">4x</button>
+          <button data-exp-scale="8" aria-pressed="true">8x</button>
+        </div>
+      </div>
+      <div class="pop-list">
+        <button class="export-btn" data-export="frame">
+          <span>Current frame (refl + bloom)</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="stage">
+          <span>Full stage scene</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="sheet16">
+          <span>16-dir turntable sheet</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="sheet32">
+          <span>32-dir turntable sheet</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="strip">
+          <span>Slice strip</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="normals">
+          <span>3D normal map strip</span><small>.png</small>
+        </button>
+        <button class="export-btn" data-export="views4">
+          <span>4-view ortho blueprint</span><small>.png</small>
+        </button>
+      </div>
+
+      <div class="pop-sep"></div>
+      <div class="sb-section-title">3D Mesh & Voxel Export</div>
+      <div class="pop-list">
+        <button class="export-btn" data-export="glb">
+          <span>glTF 2.0 binary mesh</span><small>.glb</small>
+        </button>
+        <button class="export-btn" data-export="bbmodel">
+          <span>Blockbench project</span><small>.bbmodel</small>
+        </button>
+        <button class="export-btn" data-export="obj">
+          <span>Wavefront 3D mesh</span><small>.obj</small>
+        </button>
+        <button class="export-btn" data-export="vox">
+          <span>MagicaVoxel model</span><small>.vox</small>
+        </button>
+        <button class="export-btn" data-export="json">
+          <span>3D voxel data</span><small>.json</small>
+        </button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<input id="uploadInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" />
+
+<!-- Quiet Keycap Hint Bar -->
+<div class="hint" id="hintText">Drag orbit 360° H/V · Drag model · <kbd>Shift</kbd> rotate · <kbd>WASD</kbd> pan · <kbd>Space</kbd> play · <kbd>H</kbd> hud</div>
+
+<!-- Bottom Floating Toolbar -->
+<div class="hud-bottom">
+  <div class="toolbar">
+    <button id="playBtn" title="Play / Pause (Space)" style="padding:0 9px">
+      <svg class="icon" id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      <span id="playLabel">Pause</span>
+    </button>
+    <div class="divider"></div>
+    <label class="ctrl" title="Horizontal 360° Rotation">H-Rot <input id="angleRange" type="range" min="0" max="360" value="34" /><span id="angleOut">34°</span></label>
+    <div class="divider"></div>
+    <label class="ctrl" title="Vertical 360° Rotation">V-Rot <input id="bottomPitchRange" type="range" min="0" max="360" value="62" /><span id="bottomPitchOut">62°</span></label>
+    <div class="divider"></div>
+    <label class="ctrl">Zoom <input id="scaleRange" type="range" min="1" max="100" step="1" value="6" /><span id="scaleOut">6x</span></label>
+    <div class="divider"></div>
+    <label class="ctrl">Spacing <input id="spacingRange" type="range" min="0" max="3.5" step="0.1" value="1.0" /><span id="spacingOut">1.0</span></label>
+    <div class="divider"></div>
+    <button id="camResetPillBtn" title="Reset Camera (R)" style="padding:0 9px;font-size:12px">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      Reset
+    </button>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const stage = document.getElementById("stage");
+
+const els = {
+  modelPill: document.getElementById("modelPill"),
+  play: document.getElementById("playBtn"),
+  playIcon: document.getElementById("playIcon"),
+  playLabel: document.getElementById("playLabel"),
+  angle: document.getElementById("angleRange"),
+  angleOut: document.getElementById("angleOut"),
+  sbYaw: document.getElementById("sbYawRange"),
+  sbYawOut: document.getElementById("sbYawOut"),
+  pitch: document.getElementById("pitchRange"),
+  pitchOut: document.getElementById("pitchOut"),
+  bottomPitch: document.getElementById("bottomPitchRange"),
+  bottomPitchOut: document.getElementById("bottomPitchOut"),
+  spinVertChk: document.getElementById("spinVertChk"),
+  modelRot: document.getElementById("modelRotRange"),
+  modelRotOut: document.getElementById("modelRotOut"),
+  modelPitch: document.getElementById("modelPitchRange"),
+  modelPitchOut: document.getElementById("modelPitchOut"),
+  rotModelTag: document.getElementById("rotModelTag"),
+  modelRotStepBtn: document.getElementById("modelRotStepBtn"),
+  modelPitchStepBtn: document.getElementById("modelPitchStepBtn"),
+  scale: document.getElementById("scaleRange"),
+  scaleOut: document.getElementById("scaleOut"),
+  spacing: document.getElementById("spacingRange"),
+  spacingOut: document.getElementById("spacingOut"),
+  fov: document.getElementById("fovRange"),
+  fovOut: document.getElementById("fovOut"),
+  dof: document.getElementById("dofRange"),
+  dofChk: document.getElementById("dofChk"),
+  time: document.getElementById("timeRange"),
+  sun: document.getElementById("sunRange"),
+  tex: document.getElementById("texChk"),
+  plane: document.getElementById("planeChk"),
+  refl: document.getElementById("reflChk"),
+  bloom: document.getElementById("bloomChk"),
+  bloomRange: document.getElementById("bloomRange"),
+  light: document.getElementById("lightChk"),
+  shadow: document.getElementById("shadowChk"),
+  outline: document.getElementById("outlineChk"),
+  sideBar: document.getElementById("sideBar"),
+  toggleSidebarBtn: document.getElementById("toggleSidebarBtn"),
+  exportTargetTag: document.getElementById("exportTargetTag"),
+  hintText: document.getElementById("hintText"),
+  uploadBtn: document.getElementById("uploadBtn"),
+  uploadInput: document.getElementById("uploadInput"),
+  hideHudBtn: document.getElementById("hideHudBtn"),
+  showHudBtn: document.getElementById("showHudBtn"),
+  carveSlicesRange: document.getElementById("carveSlicesRange"),
+  carveSlicesOut: document.getElementById("carveSlicesOut"),
+  carveColorsRange: document.getElementById("carveColorsRange"),
+  carveColorsOut: document.getElementById("carveColorsOut"),
+  carveBgRange: document.getElementById("carveBgRange"),
+  carveBgOut: document.getElementById("carveBgOut"),
+  carveRoundChk: document.getElementById("carveRoundChk"),
+  fillGapsChk: document.getElementById("fillGapsChk"),
+  fillGapPassesRange: document.getElementById("fillGapPassesRange"),
+  fillGapPassesOut: document.getElementById("fillGapPassesOut"),
+  fillSymmetryChk: document.getElementById("fillSymmetryChk"),
+  applyGapFillBtn: document.getElementById("applyGapFillBtn"),
+  paperPreviewCanvas: document.getElementById("paperPreviewCanvas"),
+  paperModeSelect: document.getElementById("paperModeSelect"),
+  paperPartSelect: document.getElementById("paperPartSelect"),
+  paperPartScaleRange: document.getElementById("paperPartScaleRange"),
+  paperPartScaleOut: document.getElementById("paperPartScaleOut"),
+  paperSliceStepRange: document.getElementById("paperSliceStepRange"),
+  paperSliceStepOut: document.getElementById("paperSliceStepOut"),
+  paperTabRange: document.getElementById("paperTabRange"),
+  paperTabOut: document.getElementById("paperTabOut"),
+  paperGapRange: document.getElementById("paperGapRange"),
+  paperGapOut: document.getElementById("paperGapOut"),
+  paperGuidesChk: document.getElementById("paperGuidesChk"),
+  paperLabelsChk: document.getElementById("paperLabelsChk"),
+  exportPapercraftBtn: document.getElementById("exportPapercraftBtn"),
+};
+
+/**
+ * Core math, color-packing, and UI slider synchronization utilities.
+ */
+function clampByte(v) { return v < 0 ? 0 : (v > 255 ? 255 : v | 0); }
+function packABGR(r, g, b, a = 255) { return ((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function syncSliderFill(input) {
+  if (!input || input.type !== "range") return;
+  const min = input.min === "" ? 0 : Number(input.min);
+  const max = input.max === "" ? 100 : Number(input.max);
+  const val = Number(input.value);
+  const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+  input.style.setProperty("--pct", `${pct}%`);
+}
+
+function setRangeValue(input, val) {
+  if (!input) return;
+  input.value = String(val);
+  syncSliderFill(input);
+}
+
+function syncPlayUI() {
+  if (els.playLabel) els.playLabel.textContent = state.playing ? "Pause" : "Play";
+  if (els.playIcon) {
+    els.playIcon.innerHTML = state.playing
+      ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>'
+      : '<polygon points="6 4 20 12 6 20 6 4"/>';
+  }
+}
+
+document.addEventListener("input", (e) => {
+  if (e.target && e.target.type === "range") {
+    syncSliderFill(e.target);
+  }
+});
+
+// ============================================================================
+// 1. SHARED VOXEL VOLUME FINALIZER (Sobel 3D Normals, AO, Specular & Bounds)
+// ============================================================================
+function finalizeVolume(name, W, H, N, occ, rgb, rgb32, material = "smooth", explicitSpec = null) {
+  const area = W * H;
+  const total = N * area;
+  const normX = new Float32Array(total);
+  const normY = new Float32Array(total);
+  const normZ = new Float32Array(total);
+  const ao = new Float32Array(total);
+  const spec = explicitSpec || new Uint8Array(total);
+  const surfaceMask = new Uint8Array(total);
+  const bounds = new Array(N);
+
+  const at = (z, y, x) => (z >= 0 && z < N && y >= 0 && y < H && x >= 0 && x < W) ? occ[z * area + y * W + x] : 0;
+
+  for (let z = 0; z < N; z++) {
+    const zBase = z * area;
+    let minX = W, maxX = -1, minY = H, maxY = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = zBase + y * W + x;
+        if (!occ[idx]) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        const xp = at(z, y, x + 1), xm = at(z, y, x - 1);
+        const yp = at(z, y + 1, x), ym = at(z, y - 1, x);
+        const zp = at(z + 1, y, x), zm = at(z - 1, y, x);
+
+        if (!(xp && xm && yp && ym && zp && zm)) surfaceMask[idx] = 1;
+
+        const gx = (xm - xp) * 2
+          + (at(z, y - 1, x - 1) - at(z, y - 1, x + 1))
+          + (at(z, y + 1, x - 1) - at(z, y + 1, x + 1))
+          + (at(z + 1, y, x - 1) - at(z + 1, y, x + 1))
+          + (at(z - 1, y, x - 1) - at(z - 1, y, x + 1));
+        const gy = (ym - yp) * 2
+          + (at(z, y - 1, x - 1) - at(z, y + 1, x - 1))
+          + (at(z, y - 1, x + 1) - at(z, y + 1, x + 1))
+          + (at(z + 1, y - 1, x) - at(z + 1, y + 1, x))
+          + (at(z - 1, y - 1, x) - at(z - 1, y + 1, x));
+        const gz = (zm - zp) * 2
+          + (at(z - 1, y, x - 1) - at(z + 1, y, x - 1))
+          + (at(z - 1, y, x + 1) - at(z + 1, y, x + 1))
+          + (at(z - 1, y - 1, x) - at(z + 1, y - 1, x))
+          + (at(z - 1, y + 1, x) - at(z + 1, y + 1, x));
+
+        const mag = Math.hypot(gx, gy, gz);
+        if (mag > 1e-4) {
+          normX[idx] = gx / mag;
+          normY[idx] = gy / mag;
+          normZ[idx] = gz / mag;
+        } else {
+          normX[idx] = 0; normY[idx] = 0; normZ[idx] = 1;
+        }
+
+        const upperOcc = zp + at(z + 1, y - 1, x) + at(z + 1, y + 1, x) + at(z + 1, y, x - 1) + at(z + 1, y, x + 1);
+        ao[idx] = 1.0 - upperOcc * 0.04;
+
+        if (!explicitSpec) {
+          const r = rgb[idx * 3], g = rgb[idx * 3 + 1], b = rgb[idx * 3 + 2];
+          if (0.299 * r + 0.587 * g + 0.114 * b > 224) spec[idx] = 1;
+        }
+      }
+    }
+    bounds[z] = maxX >= minX
+      ? { minX, maxX, minY, maxY, empty: false }
+      : { minX: 0, maxX: 0, minY: 0, maxY: 0, empty: true };
+  }
+
+  return {
+    name, w: W, h: H, n: N, area,
+    occ, surfaceMask, rgb, rgb32, normX, normY, normZ, ao, spec, bounds, material,
+    bakedKey: "",
+    bakedTex: new Uint32Array(total),
+    bakedAO: new Uint8Array(total),
+  };
+}
+
+/**
+ * Packs a 3D voxel volume into a solid, watertight 3D model by flood-filling
+ * enclosed interior cavities (so hollow shells become solid blocks) and bridging
+ * any thin walls or vertical slice gaps.
+ */
+function packSolidVolume(W, H, N, occ, rgb, rgb32) {
+  const area = W * H;
+  const total = N * area;
+  const ext = new Uint8Array(total);
+  const q = new Int32Array(total);
+  let qh = 0, qt = 0;
+
+  const pushExt = (x, y, z) => {
+    if (x < 0 || x >= W || y < 0 || y >= H || z < 0 || z >= N) return;
+    const idx = z * area + y * W + x;
+    if (!occ[idx] && !ext[idx]) {
+      ext[idx] = 1;
+      q[qt++] = idx;
+    }
+  };
+
+  // Seed exterior air from all 6 bounding faces of the 3D volume
+  for (let z = 0; z < N; z++) {
+    for (let x = 0; x < W; x++) { pushExt(x, 0, z); pushExt(x, H - 1, z); }
+    for (let y = 0; y < H; y++) { pushExt(0, y, z); pushExt(W - 1, y, z); }
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) { pushExt(x, y, 0); pushExt(x, y, N - 1); }
+  }
+
+  while (qh < qt) {
+    const idx = q[qh++];
+    const z = (idx / area) | 0;
+    const rem = idx - z * area;
+    const y = (rem / W) | 0;
+    const x = rem - y * W;
+    if (x > 0) pushExt(x - 1, y, z);
+    if (x + 1 < W) pushExt(x + 1, y, z);
+    if (y > 0) pushExt(x, y - 1, z);
+    if (y + 1 < H) pushExt(x, y + 1, z);
+    if (z > 0) pushExt(x, y, z - 1);
+    if (z + 1 < N) pushExt(x, y, z + 1);
+  }
+
+  // Fill every unreached interior cavity with nearest surface voxel color
+  for (let z = 0; z < N; z++) {
+    const zBase = z * area;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = zBase + y * W + x;
+        if (occ[idx] || ext[idx]) continue;
+
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (let r = 1; r <= 4 && cnt === 0; r++) {
+          for (let dz = -r; dz <= r; dz++) {
+            const nz = z + dz; if (nz < 0 || nz >= N) continue;
+            for (let dy = -r; dy <= r; dy++) {
+              const ny = y + dy; if (ny < 0 || ny >= H) continue;
+              for (let dx = -r; dx <= r; dx++) {
+                const nx = x + dx; if (nx < 0 || nx >= W) continue;
+                const nIdx = nz * area + ny * W + nx;
+                if (occ[nIdx]) {
+                  sr += rgb[nIdx * 3];
+                  sg += rgb[nIdx * 3 + 1];
+                  sb += rgb[nIdx * 3 + 2];
+                  cnt++;
+                }
+              }
+            }
+          }
+        }
+        occ[idx] = 1;
+        const cr = cnt > 0 ? clampByte(Math.round(sr / cnt)) : 128;
+        const cg = cnt > 0 ? clampByte(Math.round(sg / cnt)) : 128;
+        const cb = cnt > 0 ? clampByte(Math.round(sb / cnt)) : 128;
+        rgb[idx * 3] = cr; rgb[idx * 3 + 1] = cg; rgb[idx * 3 + 2] = cb;
+        rgb32[idx] = packABGR(cr, cg, cb, 255);
+      }
+    }
+  }
+}
+
+/**
+ * Fills extra gaps in a 3D voxel grid using 6-connected neighborhood consensus,
+ * vertical slice bridging, and optional bilateral X/Y correspondence symmetry.
+ * Interpolates RGB colors directly from corresponding neighbor voxels.
+ */
+function fillVoxelCorrespondenceGaps(W, H, N, occ, rgb, rgb32, passes = 3, useSymmetry = true) {
+  const area = W * H;
+  const total = N * area;
+  const dirs = [
+    [1, 0, 0], [-1, 0, 0],
+    [0, 1, 0], [0, -1, 0],
+    [0, 0, 1], [0, 0, -1],
+  ];
+
+  // 1. Bilateral correspondence pass: if a voxel is bounded along two axes and has a symmetric counterpart
+  if (useSymmetry) {
+    const symOcc = new Uint8Array(occ);
+    for (let z = 0; z < N; z++) {
+      const zBase = z * area;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const idx = zBase + y * W + x;
+          if (occ[idx]) continue;
+          const mx = W - 1 - x;
+          const mIdx = zBase + y * W + mx;
+          if (occ[mIdx]) {
+            // Check if local neighbors also support filling this correspondence gap
+            let support = 0;
+            for (const [dx, dy, dz] of dirs) {
+              const nx = x + dx, ny = y + dy, nz = z + dz;
+              if (nx >= 0 && nx < W && ny >= 0 && ny < H && nz >= 0 && nz < N) {
+                if (occ[nz * area + ny * W + nx]) support++;
+              }
+            }
+            if (support >= 2) {
+              symOcc[idx] = 1;
+              const r = rgb[mIdx * 3], g = rgb[mIdx * 3 + 1], b = rgb[mIdx * 3 + 2];
+              rgb[idx * 3] = r; rgb[idx * 3 + 1] = g; rgb[idx * 3 + 2] = b;
+              rgb32[idx] = packABGR(r, g, b, 255);
+            }
+          }
+        }
+      }
+    }
+    occ.set(symOcc);
+  }
+
+  // 2. Iterative 3D morphological closing & bridge passes (fills slice-to-slice & surface pinholes)
+  for (let p = 0; p < passes; p++) {
+    const nextOcc = new Uint8Array(occ);
+    let filledCount = 0;
+
+    for (let z = 0; z < N; z++) {
+      const zBase = z * area;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const idx = zBase + y * W + x;
+          if (occ[idx]) continue;
+
+          let sr = 0, sg = 0, sb = 0, cnt = 0;
+          const hasXp = x + 1 < W && occ[idx + 1];
+          const hasXm = x - 1 >= 0 && occ[idx - 1];
+          const hasYp = y + 1 < H && occ[idx + W];
+          const hasYm = y - 1 >= 0 && occ[idx - W];
+          const hasZp = z + 1 < N && occ[idx + area];
+          const hasZm = z - 1 >= 0 && occ[idx - area];
+
+          // Bridge opposite pairs (X, Y, or Z slice gaps) or majority 6-neighborhood (>= 4 neighbors)
+          const oppositeBridge = (hasXp && hasXm) || (hasYp && hasYm) || (hasZp && hasZm);
+          const totalNb = (hasXp ? 1 : 0) + (hasXm ? 1 : 0) + (hasYp ? 1 : 0) + (hasYm ? 1 : 0) + (hasZp ? 1 : 0) + (hasZm ? 1 : 0);
+
+          if (oppositeBridge || totalNb >= 4) {
+            for (const [dx, dy, dz] of dirs) {
+              const nx = x + dx, ny = y + dy, nz = z + dz;
+              if (nx < 0 || nx >= W || ny < 0 || ny >= H || nz < 0 || nz >= N) continue;
+              const nIdx = nz * area + ny * W + nx;
+              if (!occ[nIdx]) continue;
+              sr += rgb[nIdx * 3];
+              sg += rgb[nIdx * 3 + 1];
+              sb += rgb[nIdx * 3 + 2];
+              cnt++;
+            }
+            if (cnt > 0) {
+              nextOcc[idx] = 1;
+              const r = clampByte(Math.round(sr / cnt));
+              const g = clampByte(Math.round(sg / cnt));
+              const b = clampByte(Math.round(sb / cnt));
+              rgb[idx * 3] = r; rgb[idx * 3 + 1] = g; rgb[idx * 3 + 2] = b;
+              rgb32[idx] = packABGR(r, g, b, 255);
+              filledCount++;
+            }
+          }
+        }
+      }
+    }
+    occ.set(nextOcc);
+    if (filledCount === 0) break;
+  }
+}
+
+// ============================================================================
+// 2. PROCEDURAL 3D VOXEL MODELS (News Box, Drink Pouch, Cash Stack, Template)
+// ============================================================================
+function createVoxelGrid(name, W, H, N, material) {
+  const area = W * H;
+  const total = N * area;
+  const occ = new Uint8Array(total);
+  const rgb = new Uint8Array(total * 3);
+  const rgb32 = new Uint32Array(total);
+  const spec = new Uint8Array(total);
+  const put = (x, y, z, r, g, b, isSpec = 0) => {
+    if (x < 0 || x >= W || y < 0 || y >= H || z < 0 || z >= N) return;
+    const idx = z * area + y * W + x;
+    occ[idx] = 1;
+    rgb[idx * 3] = r; rgb[idx * 3 + 1] = g; rgb[idx * 3 + 2] = b;
+    rgb32[idx] = packABGR(r, g, b, 255);
+    if (isSpec) spec[idx] = 1;
+  };
+  const fillBox = (x0, x1, y0, y1, z0, z1, r, g, b, isSpec = 0) => {
+    for (let z = z0; z <= z1; z++) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) put(x, y, z, r, g, b, isSpec);
+      }
+    }
+  };
+  return { name, W, H, N, area, occ, rgb, rgb32, spec, material, put, fillBox };
+}
+
+function buildNewspaperBoxVolume() {
+  const g = createVoxelGrid("newsbox", 38, 34, 46, "smooth");
+  const { put, fillBox } = g;
+
+  for (let z = 0; z <= 4; z++) {
+    const inset = z === 4 ? 1 : 0;
+    for (let y = 2 + inset; y <= 31 - inset; y++) {
+      for (let x = 2 + inset; x <= 35 - inset; x++) {
+        const corner = (x <= 3 + inset || x >= 34 - inset) && (y <= 3 + inset || y >= 30 - inset);
+        if (corner && z >= 3) continue;
+        const rim = z === 4 || x === 2 + inset || x === 35 - inset || y === 31 - inset;
+        put(x, y, z, rim ? 48 : 26, rim ? 128 : 98, rim ? 228 : 196, rim && z === 4 ? 1 : 0);
+      }
+    }
+  }
+
+  for (let z = 5; z <= 36; z++) {
+    const topBev = z >= 35 ? 1 : 0;
+    for (let y = 4 + topBev; y <= 29 - topBev; y++) {
+      for (let x = 4 + topBev; x <= 33 - topBev; x++) {
+        const corner = (x <= 4 + topBev || x >= 33 - topBev) && (y <= 4 + topBev || y >= 29 - topBev);
+        if (corner) continue;
+        if (z >= 16 && z <= 32 && x >= 8 && x <= 29 && y >= 14) continue;
+        const hi = z >= 35 || x === 4 + topBev || y === 4 + topBev;
+        put(x, y, z, hi ? 42 : 24, hi ? 124 : 96, hi ? 224 : 192, z === 36 ? 1 : 0);
+      }
+    }
+  }
+
+  for (let z = 6; z <= 13; z++) {
+    for (let x = 7; x <= 30; x++) {
+      const seam = z === 6 || z === 13 || x === 7 || x === 30;
+      put(x, 30, z, seam ? 16 : 32, seam ? 68 : 112, seam ? 148 : 210);
+    }
+  }
+
+  for (let z = 14; z <= 34; z++) {
+    for (let x = 6; x <= 31; x++) {
+      if (z >= 16 && z <= 32 && x >= 8 && x <= 29) continue;
+      put(x, 30, z, 56, 140, 240, z === 34 ? 1 : 0);
+    }
+  }
+
+  for (let layer = 0; layer < 4; layer++) {
+    const zTop = 31 - layer;
+    const yFront = 27 - layer * 2;
+    fillBox(10, 27, yFront - 1, yFront, 16, zTop, 238 - layer * 10, 233 - layer * 10, 218 - layer * 10);
+  }
+  fillBox(11, 26, 28, 28, 16, 30, 244, 240, 228);
+  fillBox(12, 25, 28, 28, 28, 29, 128, 130, 126);
+  fillBox(19, 25, 28, 28, 21, 26, 136, 138, 134);
+  for (let z = 18; z <= 26; z += 2) {
+    fillBox(12, 17, 28, 28, z, z, 152, 154, 148);
+    if (z <= 20) fillBox(19, 25, 28, 28, z, z, 152, 154, 148);
+  }
+
+  for (let z = 37; z <= 45; z++) {
+    const bev = z === 45 ? 1 : 0;
+    for (let y = 10 + bev; y <= 23 - bev; y++) {
+      for (let x = 11 + bev; x <= 26 - bev; x++) {
+        const hi = z >= 44 || x === 11 + bev;
+        put(x, y, z, hi ? 58 : 30, hi ? 142 : 106, hi ? 242 : 204, z === 45 ? 1 : 0);
+      }
+    }
+  }
+
+  fillBox(34, 35, 16, 20, 21, 26, 52, 58, 66);
+  fillBox(35, 36, 17, 21, 22, 26, 198, 202, 208, 1);
+  fillBox(35, 36, 18, 20, 27, 32, 176, 180, 188, 1);
+  fillBox(35, 37, 17, 21, 32, 33, 228, 232, 238, 1);
+
+  return finalizeVolume(g.name, g.W, g.H, g.N, g.occ, g.rgb, g.rgb32, g.material, g.spec);
+}
+
+function buildDrinkPouchVolume() {
+  const g = createVoxelGrid("pouch", 34, 22, 46, "foil");
+  const { put, fillBox } = g;
+
+  for (let z = 0; z <= 37; z++) {
+    const t = z / 37;
+    const halfY = z < 30 ? Math.round(9.5 - t * 3.8) : Math.max(2, Math.round(5.5 - (z - 30) * 0.55));
+    const y0 = 11 - halfY, y1 = 11 + halfY;
+    const x0 = z < 4 ? 3 : 2;
+    const x1 = z < 4 ? 30 : 31;
+
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const isGussetEdge = (x <= x0 + 1 || x >= x1 - 1) && z >= 3 && z <= 28 && y >= y0 + 2 && y <= y1 - 2;
+        if (isGussetEdge) {
+          put(x, y, z, 88, 94, 102);
+          continue;
+        }
+        const isShoulderSpec = (z >= 29 && z <= 31) || (z === 37);
+        const r = isShoulderSpec ? 214 : 162;
+        const gr = isShoulderSpec ? 246 : 218;
+        const b = isShoulderSpec ? 84 : 38;
+        put(x, y, z, r, gr, b, isShoulderSpec ? 1 : 0);
+      }
+    }
+
+    if (z >= 5 && z <= 26) {
+      if (z >= 5 && z <= 19) {
+        for (let x = 9; x <= 22; x++) {
+          const isLowerBar = z <= 9;
+          put(x, y1, z, isLowerBar ? 38 : 114, isLowerBar ? 44 : 164, isLowerBar ? 42 : 34);
+        }
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            if (dx * dx + dz * dz <= 9) put(14 + dx, y1, 14 + dz, 152, 206, 48);
+          }
+        }
+        for (let k = -4; k <= 4; k++) put(14 + k, y1, 14 + Math.round(k * 0.5), 210, 242, 118, 1);
+      }
+      if (z >= 21 && z <= 25) {
+        for (let x = 11; x <= 24; x++) {
+          if ((x % 3 !== 0) || z === 23) put(x, y1, z, 248, 250, 245, 1);
+        }
+      }
+      if (z >= 6 && z <= 8) {
+        for (let x = 4; x <= 6; x++) put(x, y1, z, 36, 52, 28);
+      }
+    }
+
+    if (z >= 31 && z <= 35) {
+      for (let x = 24; x <= 29; x++) {
+        const dot = (x === 25 && z === 33);
+        put(x, y1, z, dot ? 156 : 246, dot ? 212 : 248, dot ? 42 : 244, 1);
+      }
+    }
+  }
+
+  fillBox(18, 23, 9, 13, 34, 38, 226, 230, 236, 1);
+  fillBox(17, 24, 8, 14, 39, 40, 244, 246, 250, 1);
+  fillBox(18, 23, 9, 13, 41, 45, 236, 240, 246, 1);
+
+  return finalizeVolume(g.name, g.W, g.H, g.N, g.occ, g.rgb, g.rgb32, g.material, g.spec);
+}
+
+function buildCashStackVolume() {
+  const g = createVoxelGrid("cash", 44, 22, 22, "engraved");
+  const { put, fillBox } = g;
+
+  for (let z = 0; z <= 19; z++) {
+    const isLightLeaf = (z & 1) === 0;
+    const edgeR = isLightLeaf ? 196 : 64;
+    const edgeG = isLightLeaf ? 202 : 70;
+    const edgeB = isLightLeaf ? 212 : 80;
+    for (let y = 2; y <= 19; y++) {
+      for (let x = 2; x <= 41; x++) {
+        const isEdge = x === 2 || x === 41 || y === 2 || y === 19;
+        if (z < 19 && !isEdge) continue;
+        put(x, y, z, edgeR, edgeG, edgeB, z === 19 ? 1 : 0);
+      }
+    }
+  }
+
+  fillBox(3, 40, 3, 18, 19, 19, 206, 212, 220, 1);
+  for (let x = 4; x <= 39; x++) {
+    put(x, 4, 19, 88, 94, 104);
+    put(x, 17, 19, 88, 94, 104);
+  }
+  for (let y = 4; y <= 17; y++) {
+    put(4, y, 19, 88, 94, 104);
+    put(39, y, 19, 88, 94, 104);
+  }
+  fillBox(6, 10, 6, 8, 19, 19, 96, 102, 112);
+  fillBox(33, 37, 13, 15, 19, 19, 96, 102, 112);
+  fillBox(7, 14, 13, 14, 19, 19, 116, 122, 132);
+  fillBox(29, 36, 7, 8, 19, 19, 116, 122, 132);
+
+  for (let z = 0; z <= 21; z++) {
+    for (let y = 1; y <= 20; y++) {
+      for (let x = 17; x <= 26; x++) {
+        const isShell = z === 0 || z === 21 || y === 1 || y === 20;
+        if (!isShell) continue;
+        const isStripe = x === 18 || x === 25;
+        put(x, y, z, isStripe ? 48 : 246, isStripe ? 54 : 248, isStripe ? 62 : 252, !isStripe ? 1 : 0);
+      }
+    }
+  }
+
+  return finalizeVolume(g.name, g.W, g.H, g.N, g.occ, g.rgb, g.rgb32, g.material, g.spec);
+}
+
+function buildTemplateVolume() {
+  const g = createVoxelGrid("template", 24, 24, 24, "smooth");
+  const { put } = g;
+
+  for (let z = 0; z < 24; z++) {
+    const isBand = (z % 4) === 0;
+    for (let y = 2; y <= 21; y++) {
+      for (let x = 2; x <= 21; x++) {
+        const isOuter = z === 0 || z === 23 || x === 2 || x === 21 || y === 2 || y === 21;
+        if (!isOuter) continue;
+        let r = 226, gr = 232, b = 240;
+        if (z === 23) {
+          const isArrow = (Math.abs(x - 11.5) <= (20 - y) * 0.6 && y >= 11 && y <= 19) || (x >= 10 && x <= 13 && y >= 5 && y <= 11);
+          r = isArrow ? 15 : 248; gr = isArrow ? 118 : 250; b = isArrow ? 110 : 252;
+        } else if (y === 21) {
+          r = isBand ? 13 : 20; gr = isBand ? 148 : 184; b = isBand ? 136 : 166;
+        } else if (y === 2) {
+          r = isBand ? 225 : 244; gr = isBand ? 29 : 63; b = isBand ? 72 : 94;
+        } else if (x === 21) {
+          r = isBand ? 217 : 245; gr = isBand ? 119 : 158; b = isBand ? 6 : 11;
+        } else if (x === 2) {
+          r = isBand ? 109 : 139; gr = isBand ? 40 : 92; b = isBand ? 217 : 246;
+        }
+        put(x, y, z, r, gr, b, z === 23 ? 1 : 0);
+      }
+    }
+  }
+
+  return finalizeVolume(g.name, g.W, g.H, g.N, g.occ, g.rgb, g.rgb32, g.material, g.spec);
+}
+
+// ============================================================================
+// 3. CLIENT-SIDE IMAGE-TO-3D SPRITE-STACKING CARVING ENGINE
+// ============================================================================
+function estimateBg(rgba, w, h) {
+  const bins = new Map();
+  const add = (x, y) => {
+    const p = (y * w + x) * 4;
+    const key = (rgba[p] >> 3) * 1024 + (rgba[p + 1] >> 3) * 32 + (rgba[p + 2] >> 3);
+    const b = bins.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+    b.n++; b.r += rgba[p]; b.g += rgba[p + 1]; b.b += rgba[p + 2]; bins.set(key, b);
+  };
+  const t = Math.min(2, Math.floor(Math.min(w, h) / 2));
+  for (let k = 0; k < t; k++) {
+    for (let x = 0; x < w; x++) { add(x, k); add(x, h - 1 - k); }
+    for (let y = t; y < h - t; y++) { add(k, y); add(w - 1 - k, y); }
+  }
+  let best = null;
+  for (const b of bins.values()) if (!best || b.n > best.n) best = b;
+  return [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)];
+}
+
+function removeBackground(rgba, w, h, tol = 28, o = {}) {
+  const out = new Uint8ClampedArray(rgba);
+  const N = w * h;
+  const hasPick = Array.isArray(o.pick);
+  let transparentCount = 0;
+  for (let i = 3; i < out.length; i += 4) if (out[i] < 128) transparentCount++;
+  if (o.remove === false || (!hasPick && transparentCount / N > 0.05)) {
+    for (let i = 3; i < out.length; i += 4) out[i] = out[i] >= 128 ? 255 : 0;
+    return out;
+  }
+
+  let bgR, bgG, bgB;
+  if (hasPick) { [bgR, bgG, bgB] = o.pick; }
+  else {
+    [bgR, bgG, bgB] = estimateBg(out, w, h);
+  }
+  const isClose = (idx) => {
+    const p = idx * 4;
+    return Math.abs(out[p] - bgR) <= tol && Math.abs(out[p + 1] - bgG) <= tol && Math.abs(out[p + 2] - bgB) <= tol;
+  };
+
+  const bgMask = new Uint8Array(N);
+  const queue = new Int32Array(N);
+  let qHead = 0, qTail = 0;
+  const push = (idx) => {
+    if (!bgMask[idx] && isClose(idx)) { bgMask[idx] = 1; queue[qTail++] = idx; }
+  };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 1; y < h - 1; y++) { push(y * w); push(y * w + w - 1); }
+  if (o.pickXY) push(o.pickXY[1] * w + o.pickXY[0]);
+  while (qHead < qTail) {
+    const idx = queue[qHead++];
+    const x = idx % w, y = (idx / w) | 0;
+    if (y > 0) push(idx - w);
+    if (y + 1 < h) push(idx + w);
+    if (x > 0) push(idx - 1);
+    if (x + 1 < w) push(idx + 1);
+  }
+
+  if (o.holes) {
+    const seen = new Uint8Array(N);
+    const minArea = Math.max(30, Math.round(N * 0.0003));
+    for (let i0 = 0; i0 < N; i0++) {
+      if (bgMask[i0] || seen[i0] || !isClose(i0)) continue;
+      let qh = 0, qt = 0;
+      seen[i0] = 1; queue[qt++] = i0;
+      while (qh < qt) {
+        const idx = queue[qh++];
+        const x = idx % w, y = (idx / w) | 0;
+        const nb = [y > 0 ? idx - w : -1, y + 1 < h ? idx + w : -1, x > 0 ? idx - 1 : -1, x + 1 < w ? idx + 1 : -1];
+        for (const n of nb) if (n >= 0 && !seen[n] && !bgMask[n] && isClose(n)) { seen[n] = 1; queue[qt++] = n; }
+      }
+      if (qt >= minArea) for (let k = 0; k < qt; k++) bgMask[queue[k]] = 1;
+    }
+  }
+
+  for (let i = 0; i < N; i++) out[i * 4 + 3] = bgMask[i] ? 0 : 255;
+
+  {
+    const comp = new Int32Array(N);
+    const sizes = [0];
+    let id = 0;
+    for (let i0 = 0; i0 < N; i0++) {
+      if (out[i0 * 4 + 3] < 128 || comp[i0]) continue;
+      id++; let qh = 0, qt = 0;
+      comp[i0] = id; queue[qt++] = i0;
+      while (qh < qt) {
+        const idx = queue[qh++];
+        const x = idx % w, y = (idx / w) | 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy; if (ny < 0 || ny >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx; if (nx < 0 || nx >= w) continue;
+            const n = ny * w + nx;
+            if (!comp[n] && out[n * 4 + 3] >= 128) { comp[n] = id; queue[qt++] = n; }
+          }
+        }
+      }
+      sizes.push(qt);
+    }
+    const maxSize = Math.max(0, ...sizes);
+    for (let i = 0; i < N; i++) {
+      const c = comp[i];
+      if (c && sizes[c] < maxSize * 0.08 && sizes[c] < N * 0.0015) out[i * 4 + 3] = 0;
+    }
+  }
+  return out;
+}
+
+function cropView(rgba, w, h, x0, y0, x1, y1) {
+  let minX = x1, maxX = x0, minY = y1, maxY = y0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      if (rgba[(y * w + x) * 4 + 3] >= 128) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const vw = Math.max(1, maxX - minX + 1);
+  const vh = Math.max(1, maxY - minY + 1);
+  const data = new Uint8ClampedArray(vw * vh * 4);
+  for (let y = 0; y < vh; y++) {
+    for (let x = 0; x < vw; x++) {
+      const sp = ((minY + y) * w + (minX + x)) * 4;
+      const dp = (y * vw + x) * 4;
+      data[dp] = rgba[sp]; data[dp + 1] = rgba[sp + 1]; data[dp + 2] = rgba[sp + 2]; data[dp + 3] = rgba[sp + 3];
+    }
+  }
+  return { data, w: vw, h: vh };
+}
+
+function findViews(rgba, w, h) {
+  const seen = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  const boxes = [];
+  const gapTol = Math.max(2, Math.round(Math.min(w, h) / 140));
+
+  for (let y0 = 0; y0 < h; y0++) {
+    for (let x0 = 0; x0 < w; x0++) {
+      const start = y0 * w + x0;
+      if (seen[start] || rgba[start * 4 + 3] < 128) continue;
+      let qHead = 0, qTail = 0;
+      seen[start] = 1;
+      queue[qTail++] = start;
+      let minX = x0, maxX = x0, minY = y0, maxY = y0, count = 0;
+      while (qHead < qTail) {
+        const idx = queue[qHead++];
+        const x = idx % w, y = (idx / w) | 0;
+        count++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        for (let dy = -gapTol; dy <= gapTol; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -gapTol; dx <= gapTol; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            const nIdx = ny * w + nx;
+            if (!seen[nIdx] && rgba[nIdx * 4 + 3] >= 128) {
+              seen[nIdx] = 1;
+              queue[qTail++] = nIdx;
+            }
+          }
+        }
+      }
+      if (count > 24) boxes.push({ x0: minX, y0: minY, x1: maxX + 1, y1: maxY + 1, area: (maxX - minX + 1) * (maxY - minY + 1), count });
+    }
+  }
+
+  if (boxes.length < 4) return null;
+  let maxArea = Math.max(...boxes.map((b) => b.area));
+  let major = boxes.filter((b) => b.area >= maxArea * 0.14);
+  if (major.length !== 4) {
+    let groups = boxes.filter((b) => b.count >= Math.max(24, w * h * 0.0005)).map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }));
+    if (groups.length < 4) return null;
+    const gapOf = (a, b) => Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1), Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
+    while (groups.length > 4) {
+      let bi = 0, bj = 1, bd = Infinity, ba = Infinity;
+      for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+        const d = gapOf(groups[i], groups[j]);
+        const u = (Math.max(groups[i].x1, groups[j].x1) - Math.min(groups[i].x0, groups[j].x0)) * (Math.max(groups[i].y1, groups[j].y1) - Math.min(groups[i].y0, groups[j].y0));
+        if (d < bd || (d === bd && u < ba)) { bd = d; ba = u; bi = i; bj = j; }
+      }
+      const a = groups[bi], b = groups[bj];
+      groups[bi] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+      groups.splice(bj, 1);
+    }
+    major = groups.map((g) => ({ ...g, area: (g.x1 - g.x0) * (g.y1 - g.y0) }));
+    maxArea = Math.max(...major.map((b) => b.area));
+    if (major.some((b) => b.area < maxArea * 0.14)) return null;
+  }
+
+  const rowBand = Math.max(1, h / 2.2);
+  major.sort((a, b) => {
+    const ra = Math.round(((a.y0 + a.y1) * 0.5) / rowBand);
+    const rb = Math.round(((b.y0 + b.y1) * 0.5) / rowBand);
+    return ra !== rb ? ra - rb : a.x0 - b.x0;
+  });
+
+  const views = major.map((b) => cropView(rgba, w, h, b.x0, b.y0, b.x1, b.y1));
+  views.forEach((v, i) => { v.box = major[i]; });
+
+  let bestPair = [0, 1];
+  let bestErr = Infinity;
+  for (let t = 0; t < 4; t++) {
+    for (let s = 0; s < 4; s++) {
+      if (t === s) continue;
+      const tv = views[t], sv = views[s];
+      const rest = [0, 1, 2, 3].filter((i) => i !== t && i !== s).map((i) => views[i]);
+      const err = Math.abs(Math.log(tv.h / sv.w))
+        + 0.5 * (Math.abs(Math.log(tv.w / rest[0].w)) + Math.abs(Math.log(sv.h / rest[0].h))
+               + Math.abs(Math.log(tv.w / rest[1].w)) + Math.abs(Math.log(sv.h / rest[1].h)));
+      if (err < bestErr - 0.08) {
+        bestErr = err;
+        bestPair = [t, s];
+      }
+    }
+  }
+  const [tIdx, sIdx] = bestPair;
+  const restIdx = [0, 1, 2, 3].filter((i) => i !== tIdx && i !== sIdx);
+  const result = [views[tIdx], views[sIdx], views[restIdx[0]], views[restIdx[1]]];
+  result.panels = views;
+  result.autoIdx = [tIdx, sIdx, restIdx[0], restIdx[1]];
+  result.err = bestErr;
+  return result;
+}
+
+function flipViewX(v) {
+  const out = new Uint8ClampedArray(v.data.length);
+  for (let y = 0; y < v.h; y++) {
+    for (let x = 0; x < v.w; x++) {
+      const sp = (y * v.w + (v.w - 1 - x)) * 4;
+      const dp = (y * v.w + x) * 4;
+      out[dp] = v.data[sp]; out[dp + 1] = v.data[sp + 1]; out[dp + 2] = v.data[sp + 2]; out[dp + 3] = v.data[sp + 3];
+    }
+  }
+  return { data: out, w: v.w, h: v.h };
+}
+
+function resizeViewNearest(v, tw, th) {
+  const nw = Math.max(1, tw | 0), nh = Math.max(1, th | 0);
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    const sy = Math.min(v.h - 1, Math.floor((y * v.h) / nh));
+    for (let x = 0; x < nw; x++) {
+      const sx = Math.min(v.w - 1, Math.floor((x * v.w) / nw));
+      const sp = (sy * v.w + sx) * 4;
+      const dp = (y * nw + x) * 4;
+      out[dp] = v.data[sp]; out[dp + 1] = v.data[sp + 1]; out[dp + 2] = v.data[sp + 2]; out[dp + 3] = v.data[sp + 3];
+    }
+  }
+  return { data: out, w: nw, h: nh };
+}
+
+function stripViewOutline(v, darkThresh = 68) {
+  const { data, w, h } = v;
+  const out = new Uint8ClampedArray(data);
+  const isOpaque = (x, y) => x >= 0 && x < w && y >= 0 && y < h && data[(y * w + x) * 4 + 3] >= 128;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      if (data[p + 3] < 128) continue;
+      const luma = (data[p] + data[p + 1] + data[p + 2]) / 3;
+      if (luma >= darkThresh) continue;
+      const edge = !(isOpaque(x - 1, y) && isOpaque(x + 1, y) && isOpaque(x, y - 1) && isOpaque(x, y + 1));
+      if (!edge) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (!isOpaque(nx, ny)) continue;
+        const np = (ny * w + nx) * 4;
+        if ((data[np] + data[np + 1] + data[np + 2]) / 3 >= darkThresh) {
+          out[p] = data[np]; out[p + 1] = data[np + 1]; out[p + 2] = data[np + 2];
+          break;
+        }
+      }
+    }
+  }
+  return { data: out, w, h };
+}
+
+function onePalette(views, maxColors) {
+  if (maxColors <= 0) return views;
+  const pal = [];
+  const seen = new Set();
+  for (const v of views) {
+    for (let i = 0; i < v.data.length; i += 4) {
+      if (v.data[i + 3] < 128) continue;
+      const qr = (v.data[i] >> 3) << 3;
+      const qg = (v.data[i + 1] >> 3) << 3;
+      const qb = (v.data[i + 2] >> 3) << 3;
+      const key = (qr << 16) | (qg << 8) | qb;
+      if (!seen.has(key) && pal.length < maxColors * 4) {
+        seen.add(key);
+        pal.push([v.data[i], v.data[i + 1], v.data[i + 2]]);
+      }
+    }
+  }
+  if (!pal.length) return views;
+  const stride = Math.max(1, Math.floor(pal.length / maxColors));
+  const reduced = pal.filter((_, idx) => idx % stride === 0).slice(0, maxColors);
+  return views.map((v) => {
+    const out = new Uint8ClampedArray(v.data);
+    for (let i = 0; i < out.length; i += 4) {
+      if (out[i + 3] < 128) continue;
+      let best = reduced[0], bestD = Infinity;
+      for (const c of reduced) {
+        const d = (out[i] - c[0]) ** 2 + (out[i + 1] - c[1]) ** 2 + (out[i + 2] - c[2]) ** 2;
+        if (d < bestD) { bestD = d; best = c; }
+      }
+      out[i] = best[0]; out[i + 1] = best[1]; out[i + 2] = best[2];
+    }
+    return { data: out, w: v.w, h: v.h };
+  });
+}
+
+function carve4Views(rawViews, name, opts) {
+  let [top, side, front, back] = rawViews;
+  const H = Math.max(8, Math.min(1024, opts.slices | 0));
+  const L = Math.max(6, Math.min(256, Math.round(H * (side.w / Math.max(1, side.h)))));
+  const W = opts.dimsFrom === "front"
+    ? Math.max(6, Math.min(256, Math.round(H * (front.w / Math.max(1, front.h)))))
+    : Math.max(6, Math.min(256, Math.round(L * (top.w / Math.max(1, top.h)))));
+
+  top = stripViewOutline(resizeViewNearest(top, W, L));
+  const sideAligned = stripViewOutline(resizeViewNearest(flipViewX(side), L, H));
+  front = stripViewOutline(resizeViewNearest(front, W, H));
+  let backAligned = stripViewOutline(resizeViewNearest(flipViewX(back), W, H));
+  [top, side, front, backAligned] = onePalette([top, sideAligned, front, backAligned], opts.colors);
+
+  const area = W * L;
+  const occ = new Uint8Array(H * area);
+  const rgb = new Uint8Array(H * area * 3);
+  const rgb32 = new Uint32Array(H * area);
+
+  for (let z = 0; z < H; z++) {
+    const r = H - 1 - z;
+    let minY = L, maxY = -1, minX = W, maxX = -1;
+    for (let y = 0; y < L; y++) if (side.data[(r * L + y) * 4 + 3] >= 128) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    for (let x = 0; x < W; x++) if (front.data[(r * W + x) * 4 + 3] >= 128 || backAligned.data[(r * W + x) * 4 + 3] >= 128) { if (x < minX) minX = x; if (x > maxX) maxX = x; }
+    if (maxY < minY || maxX < minX) continue;
+    const ry = (maxY - minY) * 0.5 + 0.5, rx = (maxX - minX) * 0.5 + 0.5;
+    const cy = (minY + maxY) * 0.5, cx = (minX + maxX) * 0.5;
+
+    for (let y = 0; y < L; y++) {
+      const sOk = side.data[(r * L + y) * 4 + 3] >= 128;
+      for (let x = 0; x < W; x++) {
+        const tOk = top.data[(y * W + x) * 4 + 3] >= 128;
+        const fOk = front.data[(r * W + x) * 4 + 3] >= 128;
+        const bOk = backAligned.data[(r * W + x) * 4 + 3] >= 128;
+
+        // Standard 4-view intersection; when fillGaps is active, tolerate 1 missing silhouette view
+        // inside the core bounding ellipse to prevent over-carving thin gaps
+        const viewHits = (sOk ? 1 : 0) + (tOk ? 1 : 0) + ((fOk || bOk) ? 1 : 0);
+        const insideHull = opts.fillGaps
+          ? (viewHits === 3 || (viewHits === 2 && ((y - cy) / ry) ** 2 + ((x - cx) / rx) ** 2 <= 0.78))
+          : (viewHits === 3);
+
+        if (!insideHull) continue;
+        if (opts.roundLathe && (((y - cy) / ry) ** 2 + ((x - cx) / rx) ** 2 > 1.0)) continue;
+        occ[z * area + y * W + x] = 1;
+      }
+    }
+  }
+
+  const covered = new Uint8Array(area);
+  for (let z = H - 1; z >= 0; z--) {
+    const r = H - 1 - z;
+    const zBase = z * area;
+    for (let y = 0; y < L; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const idx = zBase + i;
+        if (!occ[idx]) continue;
+
+        let dLeft = 0; while (x - dLeft - 1 >= 0 && occ[zBase + y * W + (x - dLeft - 1)]) dLeft++;
+        let dRight = 0; while (x + dRight + 1 < W && occ[zBase + y * W + (x + dRight + 1)]) dRight++;
+        let dBack = 0; while (y - dBack - 1 >= 0 && occ[zBase + (y - dBack - 1) * W + x]) dBack++;
+        let dFront = 0; while (y + dFront + 1 < L && occ[zBase + (y + dFront + 1) * W + x]) dFront++;
+
+        const minD = Math.min(dLeft, dRight, dBack, dFront);
+        const isRoof = !covered[i] && minD > 1;
+        let srcP;
+        if (isRoof && top.data[i * 4 + 3] >= 128) {
+          srcP = top.data.subarray(i * 4, i * 4 + 3);
+        } else if (minD === dFront || minD === dBack) {
+          const primary = minD === dFront ? front : backAligned;
+          const fallback = minD === dFront ? backAligned : front;
+          const pOff = (r * W + x) * 4;
+          srcP = primary.data[pOff + 3] >= 128 ? primary.data.subarray(pOff, pOff + 3) : fallback.data.subarray(pOff, pOff + 3);
+        } else {
+          const sOff = (r * L + y) * 4;
+          const fOff = (r * W + x) * 4;
+          srcP = side.data[sOff + 3] >= 128 ? side.data.subarray(sOff, sOff + 3) : front.data.subarray(fOff, fOff + 3);
+        }
+        rgb[idx * 3] = srcP[0]; rgb[idx * 3 + 1] = srcP[1]; rgb[idx * 3 + 2] = srcP[2];
+        rgb32[idx] = packABGR(srcP[0], srcP[1], srcP[2], 255);
+      }
+    }
+    for (let i = 0; i < area; i++) if (occ[zBase + i]) covered[i] = 1;
+  }
+
+  if (opts.fillGaps) {
+    fillVoxelCorrespondenceGaps(W, L, H, occ, rgb, rgb32, opts.fillGapPasses || 3, opts.fillSymmetry !== false);
+  }
+  if (opts.solidPack !== false) {
+    packSolidVolume(W, L, H, occ, rgb, rgb32);
+  }
+
+  return finalizeVolume(name, W, L, H, occ, rgb, rgb32, "smooth");
+}
+
+function carveSingleImageSculpt(rgba, sw, sh, name, opts) {
+  const cropped = cropView(rgba, sw, sh, 0, 0, sw, sh);
+  const N = Math.max(12, Math.min(1024, opts.slices | 0));
+  const W = Math.max(8, Math.min(256, Math.round(N * (cropped.w / Math.max(1, cropped.h)))));
+  const v = stripViewOutline(resizeViewNearest(cropped, W, N));
+  const H = Math.max(8, Math.min(48, Math.round(W * 0.55)));
+  const area = W * H;
+  const occ = new Uint8Array(N * area);
+  const rgb = new Uint8Array(N * area * 3);
+  const rgb32 = new Uint32Array(N * area);
+
+  const dist = new Float32Array(W * N);
+  for (let z = 0; z < N; z++) {
+    for (let x = 0; x < W; x++) {
+      if (v.data[(z * W + x) * 4 + 3] < 128) continue;
+      let d = 1;
+      while (d < 12 && x - d >= 0 && x + d < W && z - d >= 0 && z + d < N
+        && v.data[(z * W + x - d) * 4 + 3] >= 128 && v.data[(z * W + x + d) * 4 + 3] >= 128
+        && v.data[((z - d) * W + x) * 4 + 3] >= 128 && v.data[((z + d) * W + x) * 4 + 3] >= 128) d++;
+      dist[z * W + x] = d;
+    }
+  }
+  const maxD = Math.max(1, ...dist);
+  const midY = (H - 1) * 0.5;
+
+  for (let z = 0; z < N; z++) {
+    const r = N - 1 - z;
+    for (let x = 0; x < W; x++) {
+      const d = dist[r * W + x];
+      if (d <= 0) continue;
+      const halfThick = Math.max(1, Math.round((d / maxD) * midY));
+      const p = (r * W + x) * 4;
+      for (let y = Math.max(0, Math.floor(midY - halfThick)); y <= Math.min(H - 1, Math.ceil(midY + halfThick)); y++) {
+        const idx = z * area + y * W + x;
+        occ[idx] = 1;
+        const backShade = y < midY ? 0.86 : 1.0;
+        const cr = clampByte(v.data[p] * backShade);
+        const cg = clampByte(v.data[p + 1] * backShade);
+        const cb = clampByte(v.data[p + 2] * (y < midY ? 0.94 : 1.0));
+        rgb[idx * 3] = cr; rgb[idx * 3 + 1] = cg; rgb[idx * 3 + 2] = cb;
+        rgb32[idx] = packABGR(cr, cg, cb, 255);
+      }
+    }
+  }
+
+  if (opts.fillGaps) {
+    fillVoxelCorrespondenceGaps(W, H, N, occ, rgb, rgb32, opts.fillGapPasses || 3, opts.fillSymmetry !== false);
+  }
+  if (opts.solidPack !== false) {
+    packSolidVolume(W, H, N, occ, rgb, rgb32);
+  }
+
+  return finalizeVolume(name, W, H, N, occ, rgb, rgb32, "smooth");
+}
+
+function carveSliceStrip(rgba, sw, sh, name, opts) {
+  const N = Math.max(1, Math.min(1024, opts.carveMode === "strip" ? opts.slices : Math.max(1, Math.round(sw / Math.max(1, sh)))));
+  const W = Math.max(1, Math.floor(sw / N));
+  const H = sh;
+  const area = W * H;
+  const occ = new Uint8Array(N * area);
+  const rgb = new Uint8Array(N * area * 3);
+  const rgb32 = new Uint32Array(N * area);
+  for (let z = 0; z < N; z++) {
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const sp = (y * sw + (z * W + x)) * 4;
+        if (rgba[sp + 3] < 128) continue;
+        const idx = z * area + y * W + x;
+        occ[idx] = 1;
+        rgb[idx * 3] = rgba[sp]; rgb[idx * 3 + 1] = rgba[sp + 1]; rgb[idx * 3 + 2] = rgba[sp + 2];
+        rgb32[idx] = packABGR(rgba[sp], rgba[sp + 1], rgba[sp + 2], 255);
+      }
+    }
+  }
+  if (opts.fillGaps) {
+    fillVoxelCorrespondenceGaps(W, H, N, occ, rgb, rgb32, opts.fillGapPasses || 3, opts.fillSymmetry !== false);
+  }
+  if (opts.solidPack !== false) {
+    packSolidVolume(W, H, N, occ, rgb, rgb32);
+  }
+  return finalizeVolume(name, W, H, N, occ, rgb, rgb32, "smooth");
+}
+
+function detectFrames(clean, raw, w, h, bg, tol) {
+  const N = w * h, comp = new Int32Array(N), queue = new Int32Array(N);
+  const info = [null];
+  let id = 0;
+  for (let i0 = 0; i0 < N; i0++) {
+    if (clean[i0 * 4 + 3] < 128 || comp[i0]) continue;
+    id++; let qh = 0, qt = 0, x0 = w, y0 = h, x1 = -1, y1 = -1;
+    comp[i0] = id; queue[qt++] = i0;
+    while (qh < qt) {
+      const idx = queue[qh++], x = idx % w, y = (idx / w) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy; if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx; if (nx < 0 || nx >= w) continue;
+          const n = ny * w + nx;
+          if (!comp[n] && clean[n * 4 + 3] >= 128) { comp[n] = id; queue[qt++] = n; }
+        }
+      }
+    }
+    info.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, count: qt });
+  }
+  const frames = [];
+  const minSide = Math.min(w, h) * 0.25;
+  const near = (q, r) => Math.abs(raw[q] - raw[r]) <= 16 && Math.abs(raw[q + 1] - raw[r + 1]) <= 16 && Math.abs(raw[q + 2] - raw[r + 2]) <= 16;
+  info.forEach((c, k) => {
+    if (!c) return;
+    const bw = c.x1 - c.x0, bh = c.y1 - c.y0;
+    if (bw < minSide || bh < minSide) return;
+    const mx = (c.x0 + c.x1) >> 1, my = (c.y0 + c.y1) >> 1;
+    const sides = [
+      { len: bw, at: (d, i) => (c.y0 + d) * w + c.x0 + i, mid: (d) => (c.y0 + d) * w + mx, step: w },
+      { len: bw, at: (d, i) => (c.y1 - 1 - d) * w + c.x0 + i, mid: (d) => (c.y1 - 1 - d) * w + mx, step: -w },
+      { len: bh, at: (d, i) => (c.y0 + i) * w + c.x0 + d, mid: (d) => my * w + c.x0 + d, step: 1 },
+      { len: bh, at: (d, i) => (c.y0 + i) * w + c.x1 - 1 - d, mid: (d) => my * w + c.x1 - 1 - d, step: -1 },
+    ];
+    const ins = []; let ok = true;
+    for (const sd of sides) {
+      let d = 0;
+      while (d < 14 && comp[sd.mid(d)] !== k) d++;
+      if (d >= 14) { ok = false; break; }
+      let on = 0, tot = 0;
+      for (let i = Math.round(sd.len * 0.1); i < Math.round(sd.len * 0.9); i++) { tot++; if (comp[sd.at(d, i)] === k) on++; }
+      if (!tot || on / tot < 0.9) { ok = false; break; }
+      const q0 = sd.mid(d) * 4; let t = 0;
+      while (t < 40 && near(sd.mid(d) * 4 + t * sd.step * 4, q0)) t++;
+      if (t < 1 || t > Math.min(bw, bh) * 0.08) { ok = false; break; }
+      ins.push(d + t);
+    }
+    if (!ok) return;
+    const [it, ib, il, ir] = ins;
+    const m = Math.max(it, ib, il, ir) + 3;
+    let blank = 0, seen = 0;
+    for (let y = c.y0 + m; y < c.y1 - m; y += 2) for (let x = c.x0 + m; x < c.x1 - m; x += 2) {
+      const q = (y * w + x) * 4; seen++;
+      if (Math.abs(raw[q] - bg[0]) <= tol && Math.abs(raw[q + 1] - bg[1]) <= tol && Math.abs(raw[q + 2] - bg[2]) <= tol) blank++;
+    }
+    if (!seen || blank / seen < 0.25) return;
+    frames.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, it, ib, il, ir });
+  });
+  return frames;
+}
+
+function eraseGuideLines(raw, w, h, bg) {
+  const N = w * h;
+  const cand = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const r = raw[i * 4], g = raw[i * 4 + 1], b = raw[i * 4 + 2];
+    const mn = Math.min(r, g, b), mx = Math.max(r, g, b);
+    if (mn >= 150 && mx - mn <= 14 && mx <= 243) cand[i] = 1;
+  }
+  const Lmin = Math.round(Math.max(w, h) * 0.11), Tmax = Math.max(3, Math.round(Math.min(w, h) * 0.02));
+  const line = new Uint8Array(N);
+  for (let y = 0; y < h; y++) {
+    let x = 0;
+    while (x < w) {
+      if (!cand[y * w + x]) { x++; continue; }
+      let e = x; while (e < w && cand[y * w + e]) e++;
+      if (e - x >= Lmin) {
+        for (let k = x; k < e; k++) {
+          let up = 0, dn = 0;
+          while (up <= Tmax && y - up - 1 >= 0 && cand[(y - up - 1) * w + k]) up++;
+          while (dn <= Tmax && y + dn + 1 < h && cand[(y + dn + 1) * w + k]) dn++;
+          if (up + dn + 1 <= Tmax) line[y * w + k] = 1;
+        }
+      }
+      x = e;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let y = 0;
+    while (y < h) {
+      if (!cand[y * w + x]) { y++; continue; }
+      let e = y; while (e < h && cand[e * w + x]) e++;
+      if (e - y >= Lmin) {
+        for (let k = y; k < e; k++) {
+          let lf = 0, rt = 0;
+          while (lf <= Tmax && x - lf - 1 >= 0 && cand[k * w + x - lf - 1]) lf++;
+          while (rt <= Tmax && x + rt + 1 < w && cand[k * w + x + rt + 1]) rt++;
+          if (lf + rt + 1 <= Tmax) line[k * w + x] = 1;
+        }
+      }
+      y = e;
+    }
+  }
+  let count = 0; for (let i = 0; i < N; i++) if (line[i]) count++;
+  if (count < Lmin * 4) return { raw, found: 0 };
+  const out = new Uint8ClampedArray(raw);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let hit = false;
+    for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < h && xx >= 0 && xx < w && line[yy * w + xx]) { hit = true; break; }
+    }
+    if (hit && cand[y * w + x]) { const p = (y * w + x) * 4; out[p] = bg[0]; out[p + 1] = bg[1]; out[p + 2] = bg[2]; out[p + 3] = 255; }
+  }
+  return { raw: out, found: count };
+}
+
+function prepareSheet(raw, sw, sh, tol, bo) {
+  if (bo.frames !== false && bo.remove !== false) {
+    const g = eraseGuideLines(raw, sw, sh, bo.pick || estimateBg(raw, sw, sh));
+    if (g.found) {
+      const r2 = prepareSheet2(g.raw, sw, sh, tol, bo);
+      return { clean: r2.clean, frames: Math.max(1, r2.frames), lines: true };
+    }
+  }
+  return prepareSheet2(raw, sw, sh, tol, bo);
+}
+
+function prepareSheet2(raw, sw, sh, tol, bo) {
+  let clean = removeBackground(raw, sw, sh, tol, bo);
+  if (bo.frames === false || bo.remove === false) return { clean, frames: 0 };
+  const bg = bo.pick || estimateBg(raw, sw, sh);
+  const fr = detectFrames(clean, raw, sw, sh, bg, tol);
+  if (fr.length < 2) return { clean, frames: 0 };
+  const raw2 = new Uint8ClampedArray(raw);
+  for (const f of fr) {
+    const L = f.il + 2, R = f.ir + 2, T = f.it + 2, B = f.ib + 2;
+    for (let y = f.y0; y < f.y1; y++) for (let x = f.x0; x < f.x1; x++) {
+      if (x >= f.x0 + L && x < f.x1 - R && y >= f.y0 + T && y < f.y1 - B) continue;
+      const p = (y * sw + x) * 4; raw2[p] = bg[0]; raw2[p + 1] = bg[1]; raw2[p + 2] = bg[2]; raw2[p + 3] = 255;
+    }
+  }
+  clean = removeBackground(raw2, sw, sh, tol, bo);
+  return { clean, frames: fr.length };
+}
+
+let lastCarveInfo = { err: 0, is4: false };
+
+function rasterizeImage(img) {
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const sw = Math.max(1, Math.round(img.width * scale));
+  const sh = Math.max(1, Math.round(img.height * scale));
+  const tmp = document.createElement("canvas");
+  tmp.width = sw; tmp.height = sh;
+  const tg = tmp.getContext("2d");
+  tg.imageSmoothingEnabled = false;
+  tg.drawImage(img, 0, 0, sw, sh);
+  return { sw, sh, raw: tg.getImageData(0, 0, sw, sh).data };
+}
+
+function bgOptsFrom(opts) {
+  return { remove: opts.bgRemove !== false, holes: !!opts.bgHoles, pick: opts.bgPick || null, pickXY: opts.bgPickXY || null, frames: opts.bgFrames !== false };
+}
+
+function carveImageToVolume(img, name, opts) {
+  const { sw, sh, raw } = rasterizeImage(img);
+  lastCarveInfo = { err: 0, is4: false };
+
+  if (opts.carveMode === "strip" || (opts.carveMode === "auto" && sw >= sh * 6)) {
+    return { vol: carveSliceStrip(raw, sw, sh, name, opts), method: "Slice Strip" };
+  }
+  const { clean } = prepareSheet(raw, sw, sh, opts.bgTol, bgOptsFrom(opts));
+  if (opts.carveMode === "4view" || opts.carveMode === "auto") {
+    const found = findViews(clean, sw, sh);
+    if (found) {
+      let ordered = found;
+      const pa = opts.panelAssign;
+      if (pa) {
+        const pick = (role) => {
+          const v = found.panels[pa[role].i];
+          return pa[role].flip ? flipViewX(v) : v;
+        };
+        ordered = [pick("top"), pick("side"), pick("front"), pick("back")];
+      }
+      lastCarveInfo = { err: found.err, is4: true };
+      return { vol: carve4Views(ordered, name, opts), method: pa ? "4-View Hull (manual panels)" : "4-View Hull" };
+    }
+  }
+  return { vol: carveSingleImageSculpt(clean, sw, sh, name, opts), method: "3D Sculpt" };
+}
+
+// ============================================================================
+// 4. LIGHTING ENVIRONMENT, 3-BAND SHADE LUT & STAGE HELPERS
+// ============================================================================
+const shadeLUT = new Uint16Array(3 * 8 * 3);
+let lastLutKey = "";
+
+function getLightingEnv(timeOfDay, sunAngleDeg) {
+  const t = timeOfDay / 100;
+  const sunsetW = Math.max(0, 1 - Math.abs(t - 0.5) * 2.4);
+  const nightW = Math.max(0, (t - 0.48) / 0.52);
+
+  const elevDeg = t <= 0.5 ? lerp(58, 18, t * 2) : lerp(18, 40, (t - 0.5) * 2);
+  const elev = (elevDeg * Math.PI) / 180;
+  const az = (sunAngleDeg * Math.PI) / 180;
+  const cosE = Math.cos(elev);
+  const lx = Math.cos(az) * cosE;
+  const ly = Math.sin(az) * cosE;
+  const lz = Math.sin(elev);
+
+  const shadowLen = Math.min(1.6, Math.max(0.3, (1 / Math.max(Math.tan(elev), 0.35)) * 0.5));
+  const shDx = -Math.cos(az) * shadowLen;
+  const shDy = -Math.sin(az) * shadowLen;
+
+  let bgR, bgG, bgB;
+  if (t <= 0.5) {
+    const u = t * 2;
+    bgR = Math.round(lerp(250, 244, u));
+    bgG = Math.round(lerp(250, 224, u));
+    bgB = Math.round(lerp(250, 214, u));
+  } else {
+    const u = (t - 0.5) * 2;
+    bgR = Math.round(lerp(244, 15, u));
+    bgG = Math.round(lerp(224, 21, u));
+    bgB = Math.round(lerp(214, 38, u));
+  }
+
+  const shR = Math.round(lerp(lerp(202, 168, sunsetW), 8, nightW));
+  const shG = Math.round(lerp(lerp(206, 148, sunsetW), 11, nightW));
+  const shB = Math.round(lerp(lerp(214, 162, sunsetW), 22, nightW));
+
+  const olR = Math.round(lerp(23, 6, nightW));
+  const olG = Math.round(lerp(23, 9, nightW));
+  const olB = Math.round(lerp(23, 18, nightW));
+
+  const shMulR = lerp(lerp(0.75, 0.62, sunsetW), 0.25, nightW);
+  const shMulG = lerp(lerp(0.79, 0.58, sunsetW), 0.29, nightW);
+  const shMulB = lerp(lerp(0.90, 0.78, sunsetW), 0.45, nightW);
+
+  const midMulR = lerp(lerp(0.97, 1.00, sunsetW), 0.39, nightW);
+  const midMulG = lerp(lerp(0.98, 0.87, sunsetW), 0.45, nightW);
+  const midMulB = lerp(lerp(1.00, 0.83, sunsetW), 0.63, nightW);
+
+  const litMulR = lerp(lerp(1.10, 1.24, sunsetW), 0.59, nightW);
+  const litMulG = lerp(lerp(1.08, 1.04, sunsetW), 0.67, nightW);
+  const litMulB = lerp(lerp(1.03, 0.85, sunsetW), 0.89, nightW);
+
+  return {
+    t, sunsetW, nightW, lx, ly, lz, shDx, shDy,
+    bgR, bgG, bgB, bgHex: `rgb(${bgR}, ${bgG}, ${bgB})`,
+    shPacked: packABGR(shR, shG, shB),
+    olPacked: packABGR(olR, olG, olB),
+    shMulR, shMulG, shMulB,
+    midMulR, midMulG, midMulB,
+    litMulR, litMulG, litMulB,
+  };
+}
+
+function updateShadeLUT(env) {
+  const key = `${env.t.toFixed(3)}`;
+  if (lastLutKey === key) return;
+  lastLutKey = key;
+  const bands = [
+    [env.shMulR, env.shMulG, env.shMulB],
+    [env.midMulR, env.midMulG, env.midMulB],
+    [env.litMulR, env.litMulG, env.litMulB],
+  ];
+  for (let b = 0; b < 3; b++) {
+    for (let a = 0; a < 8; a++) {
+      const aoFactor = 1.0 - a * 0.04;
+      const off = (b * 8 + a) * 3;
+      shadeLUT[off] = Math.round(bands[b][0] * aoFactor * 256);
+      shadeLUT[off + 1] = Math.round(bands[b][1] * aoFactor * 256);
+      shadeLUT[off + 2] = Math.round(bands[b][2] * aoFactor * 256);
+    }
+  }
+}
+
+function updateStageTheme() {
+  const env = getLightingEnv(state.timeOfDay, state.sunAngle);
+  stage.style.setProperty("--stage-bg", env.bgHex);
+}
+
+function sliceScreenBounds(b, w, h, cx, yCenter, ca, sa, sinPitch, cw, ch) {
+  const hw = (w - 1) * 0.5, hh = (h - 1) * 0.5;
+  const x0 = b.minX - hw - 0.5, x1 = b.maxX - hw + 0.5;
+  const y0 = b.minY - hh - 0.5, y1 = b.maxY - hh + 0.5;
+  const c0x = x0 * ca - y0 * sa, c0y = (x0 * sa + y0 * ca) * sinPitch;
+  const c1x = x1 * ca - y0 * sa, c1y = (x1 * sa + y0 * ca) * sinPitch;
+  const c2x = x0 * ca - y1 * sa, c2y = (x0 * sa + y1 * ca) * sinPitch;
+  const c3x = x1 * ca - y1 * sa, c3y = (x1 * sa + y1 * ca) * sinPitch;
+  _sb[0] = Math.max(0, Math.floor(cx + Math.min(c0x, c1x, c2x, c3x)) - 1);
+  _sb[1] = Math.min(cw - 1, Math.ceil(cx + Math.max(c0x, c1x, c2x, c3x)) + 1);
+  _sb[2] = Math.max(0, Math.floor(yCenter + Math.min(c0y, c1y, c2y, c3y)) - 1);
+  _sb[3] = Math.min(ch - 1, Math.ceil(yCenter + Math.max(c0y, c1y, c2y, c3y)) + 1);
+}
+
+const modelRenderCache = new Map();
+function invalidateModelCache() { modelRenderCache.clear(); }
+
+function getVisibleModels() {
+  if (state.activeModel === "all") return MODEL_ORDER.map((k) => MODELS[k]);
+  const m = MODELS[state.activeModel] || MODELS.newsbox;
+  return [m];
+}
+
+// ============================================================================
+// 5. ORTHOGRAPHIC 4-VIEW, NORMAL MAP & STRIP BAKING
+// ============================================================================
+function buildReferenceCanvases(vol) {
+  const { w, h, n, area, occ, rgb } = vol;
+  const makeCanvas = (cw, ch) => {
+    const c = document.createElement("canvas");
+    c.width = cw; c.height = ch;
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    return [c, g];
+  };
+
+  const [stripCanvas, sg] = makeCanvas(w * n, h);
+  const sImg = sg.createImageData(w * n, h);
+  for (let z = 0; z < n; z++) {
+    const zBase = z * area;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = zBase + y * w + x;
+        if (!occ[idx]) continue;
+        const p = (y * (w * n) + (z * w + x)) * 4;
+        sImg.data[p] = rgb[idx * 3]; sImg.data[p + 1] = rgb[idx * 3 + 1]; sImg.data[p + 2] = rgb[idx * 3 + 2]; sImg.data[p + 3] = 255;
+      }
+    }
+  }
+  sg.putImageData(sImg, 0, 0);
+
+  const [normCanvas, ng] = makeCanvas(w * n, h);
+  const nImg = ng.createImageData(w * n, h);
+  for (let z = 0; z < n; z++) {
+    const zBase = z * area;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = zBase + y * w + x;
+        if (!occ[idx]) continue;
+        const p = (y * (w * n) + (z * w + x)) * 4;
+        nImg.data[p] = clampByte((vol.normX[idx] * 0.5 + 0.5) * 255);
+        nImg.data[p + 1] = clampByte((vol.normY[idx] * 0.5 + 0.5) * 255);
+        nImg.data[p + 2] = clampByte((vol.normZ[idx] * 0.5 + 0.5) * 255);
+        nImg.data[p + 3] = 255;
+      }
+    }
+  }
+  ng.putImageData(nImg, 0, 0);
+
+  const [topCanvas, tg] = makeCanvas(w, h);
+  const tImg = tg.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    for (let z = n - 1; z >= 0; z--) {
+      const idx = z * area + y * w + x;
+      if (occ[idx]) {
+        const p = (y * w + x) * 4;
+        tImg.data[p] = rgb[idx * 3]; tImg.data[p + 1] = rgb[idx * 3 + 1]; tImg.data[p + 2] = rgb[idx * 3 + 2]; tImg.data[p + 3] = 255;
+        break;
+      }
+    }
+  }
+  tg.putImageData(tImg, 0, 0);
+
+  const [sideCanvas, sdg] = makeCanvas(h, n);
+  const sdImg = sdg.createImageData(h, n);
+  for (let z = 0; z < n; z++) for (let y = 0; y < h; y++) {
+    for (let x = w - 1; x >= 0; x--) {
+      const idx = z * area + y * w + x;
+      if (occ[idx]) {
+        const p = ((n - 1 - z) * h + y) * 4;
+        sdImg.data[p] = rgb[idx * 3]; sdImg.data[p + 1] = rgb[idx * 3 + 1]; sdImg.data[p + 2] = rgb[idx * 3 + 2]; sdImg.data[p + 3] = 255;
+        break;
+      }
+    }
+  }
+  sdg.putImageData(sdImg, 0, 0);
+
+  const [frontCanvas, fg] = makeCanvas(w, n);
+  const fImg = fg.createImageData(w, n);
+  for (let z = 0; z < n; z++) for (let x = 0; x < w; x++) {
+    for (let y = h - 1; y >= 0; y--) {
+      const idx = z * area + y * w + x;
+      if (occ[idx]) {
+        const p = ((n - 1 - z) * w + x) * 4;
+        fImg.data[p] = rgb[idx * 3]; fImg.data[p + 1] = rgb[idx * 3 + 1]; fImg.data[p + 2] = rgb[idx * 3 + 2]; fImg.data[p + 3] = 255;
+        break;
+      }
+    }
+  }
+  fg.putImageData(fImg, 0, 0);
+
+  const [backCanvas, bg] = makeCanvas(w, n);
+  const bImg = bg.createImageData(w, n);
+  for (let z = 0; z < n; z++) for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      const idx = z * area + y * w + x;
+      if (occ[idx]) {
+        const p = ((n - 1 - z) * w + (w - 1 - x)) * 4;
+        bImg.data[p] = rgb[idx * 3]; bImg.data[p + 1] = rgb[idx * 3 + 1]; bImg.data[p + 2] = rgb[idx * 3 + 2]; bImg.data[p + 3] = 255;
+        break;
+      }
+    }
+  }
+  bg.putImageData(bImg, 0, 0);
+
+  return { stripCanvas, normCanvas, topCanvas, sideCanvas, frontCanvas, backCanvas };
+}
+
+const MODELS = {
+  newsbox:  { id: "newsbox",  label: "News Box",    vol: buildNewspaperBoxVolume(), refs: null, x: 0, y: 0, rotOffset: 0, pitchOffset: 0, screenRect: { x: 0, y: 0, w: 0, h: 0 } },
+  pouch:    { id: "pouch",    label: "Drink Pouch", vol: buildDrinkPouchVolume(),   refs: null, x: 0, y: 0, rotOffset: 0, pitchOffset: 0, screenRect: { x: 0, y: 0, w: 0, h: 0 } },
+  cash:     { id: "cash",     label: "Cash Stack",  vol: buildCashStackVolume(),    refs: null, x: 0, y: 0, rotOffset: 0, pitchOffset: 0, screenRect: { x: 0, y: 0, w: 0, h: 0 } },
+  template: { id: "template", label: "Template",    vol: buildTemplateVolume(),     refs: null, x: 0, y: 0, rotOffset: 0, pitchOffset: 0, screenRect: { x: 0, y: 0, w: 0, h: 0 } },
+};
+const MODEL_ORDER = ["newsbox", "pouch", "cash", "template"];
+for (const k of MODEL_ORDER) MODELS[k].refs = buildReferenceCanvases(MODELS[k].vol);
+
+// ============================================================================
+// 6. STATE & 360° HORIZONTAL + VERTICAL SOFTWARE RASTERIZER
+// ============================================================================
+const state = {
+  activeModel: "newsbox",
+  selectedId: "newsbox",
+  mode: "turntable",
+  playing: true,
+  angle: 34,        // Horizontal 360° yaw
+  pitch: 62,        // Vertical 360° elevation/tilt (0..360°; 0/180 = side, 90 = top-down, 270 = bottom-up)
+  spinVertical: false,
+  spacing: 1.0,
+  scale: 6,
+  fov: 22,
+  dofEnabled: true,
+  dofStrength: 55,
+  timeOfDay: 12,
+  sunAngle: 135,
+  textureEnabled: true,
+  planeEnabled: true,
+  reflectionEnabled: true,
+  bloomEnabled: true,
+  bloomStrength: 65,
+  lighting: true,
+  shadow: true,
+  outline: false,
+  scanZ: 1,
+  explodePhase: 0,
+  camPanX: 0,
+  camPanY: 0,
+  exportScale: 8,
+  carveMode: "auto",
+  carveSlices: 120,
+  carveColors: 28,
+  carveBgTol: 28,
+  carveRound: false,
+  solidPack: true,
+  fillGaps: true,
+  fillGapPasses: 3,
+  fillSymmetry: true,
+  bgRemove: true,
+  bgHoles: false,
+  bgFrames: true,
+  bgPick: null,
+  bgPickXY: null,
+  panelAssign: null,
+  dimsFrom: "top",
+  lastUploadedImg: null,
+  lastUploadedName: "",
+  // Papercraft adjustable state
+  paperMode: "box",
+  paperSelectedPart: "all",
+  paperPartScales: { all: 1.0, top: 1.0, bottom: 1.0, front: 1.0, back: 1.0, left: 1.0, right: 1.0 },
+  paperSliceStep: 2,
+  paperTabSize: 10,
+  paperGap: 12,
+  paperGuides: true,
+  paperLabels: true,
+  dirty: true,
+};
+
+const _sb = new Int32Array(4);
+const scratch = {
+  w: 0, h: 0,
+  canvas: document.createElement("canvas"),
+  ctx: null,
+  imgData: null,
+  out8: null,
+  out32: null,
+  alpha: null,
+  spec: null,
+  shadow: null,
+  depth: null,
+  dofCopy: null,
+  cx: 0,
+  baseY: 0,
+};
+scratch.ctx = scratch.canvas.getContext("2d");
+
+function ensureScratch(cw, ch) {
+  if (scratch.w === cw && scratch.h === ch) return;
+  scratch.w = cw;
+  scratch.h = ch;
+  scratch.canvas.width = cw;
+  scratch.canvas.height = ch;
+  scratch.imgData = scratch.ctx.createImageData(cw, ch);
+  scratch.out8 = scratch.imgData.data;
+  scratch.out32 = new Uint32Array(scratch.out8.buffer);
+  const len = cw * ch;
+  scratch.alpha = new Uint8Array(len);
+  scratch.spec = new Uint8Array(len);
+  scratch.shadow = new Uint8Array(len);
+  scratch.depth = new Float32Array(len);
+  scratch.dofCopy = new Uint32Array(len);
+}
+
+function ensureVolumeBaked(vol) {
+  const key = `${state.textureEnabled ? 1 : 0}`;
+  if (vol.bakedKey === key) return;
+  vol.bakedKey = key;
+
+  const { w, h, n, area, occ, rgb, rgb32, ao, material, bakedTex, bakedAO } = vol;
+  const useTex = state.textureEnabled;
+  const matId = material === "metal" ? 1 : (material === "foil" ? 2 : (material === "engraved" ? 3 : 0));
+
+  for (let z = 0; z < n; z++) {
+    const b = vol.bounds[z];
+    if (b.empty) continue;
+    const zBase = z * area;
+    for (let iy = b.minY; iy <= b.maxY; iy++) {
+      const row = zBase + iy * w;
+      for (let ix = b.minX; ix <= b.maxX; ix++) {
+        const idx = row + ix;
+        if (!occ[idx]) continue;
+        bakedAO[idx] = Math.min(7, Math.max(0, Math.round((1.0 - ao[idx]) * 25)));
+        if (!useTex) {
+          bakedTex[idx] = rgb32[idx];
+          continue;
+        }
+        const p3 = idx * 3;
+        let br = rgb[p3], bg = rgb[p3 + 1], bb = rgb[p3 + 2];
+        if (matId === 1) {
+          const grain = ((ix * 7 + iy * 13 + z * 5) & 7) - 3;
+          br += grain * 1.4; bg += grain * 1.4; bb += grain * 1.6;
+        } else if (matId === 2) {
+          const sheen = (((ix + z) & 7) - 3) * 1.6;
+          br += sheen; bg += sheen; bb += sheen * 0.7;
+        } else if (matId === 3) {
+          const hatch = (((ix ^ iy) + z) & 1) ? 5 : -5;
+          br += hatch; bg += hatch; bb += hatch;
+        } else {
+          const subtle = ((ix * 3 + iy * 5 + z * 11) & 3) - 1;
+          br += subtle; bg += subtle; bb += subtle;
+        }
+        const r = br < 0 ? 0 : (br > 255 ? 255 : br | 0);
+        const g = bg < 0 ? 0 : (bg > 255 ? 255 : bg | 0);
+        const bl = bb < 0 ? 0 : (bb > 255 ? 255 : bb | 0);
+        bakedTex[idx] = 0xff000000 | (bl << 16) | (g << 8) | r;
+      }
+    }
+  }
+}
+
+/**
+ * Full 360° Horizontal (angleDeg) & 360° Vertical (pitchDeg) Sprite-Stacking Rasterizer.
+ * Supports top-down, side-on, bottom-up, and inverted 360° vertical orientations by dynamically
+ * reversing slice traversal order when cos(pitch) < 0.
+ */
+function rasterizeStackIntoScratch({
+  vol, angleDeg, pitchDeg = state.pitch, spacing, maxSlices, shadow, outline,
+  room = spacing, fov = state.fov, dofEnabled = state.dofEnabled, dofStrength = state.dofStrength,
+  focalDepthOffset = 0, isExport = false,
+}) {
+  const n = Math.min(vol.n, Math.max(1, maxSlices || vol.n));
+  const { w, h, area, occ, normX, normY, normZ, spec, bounds } = vol;
+  const env = getLightingEnv(state.timeOfDay, state.sunAngle);
+  updateShadeLUT(env);
+  ensureVolumeBaked(vol);
+  const bakedTex = vol.bakedTex;
+  const bakedAO = vol.bakedAO;
+
+  const pitchRad = (((pitchDeg % 360) + 360) % 360) * (Math.PI / 180);
+  const rawSinP = Math.sin(pitchRad);
+  const cosP = Math.cos(pitchRad);
+  // Keep a small minimum slice foreshortening so 0°/180° edge-on angles remain cleanly legible
+  const sinP = Math.abs(rawSinP) < 0.08 ? (rawSinP >= 0 ? 0.08 : -0.08) : rawSinP;
+  const absSinP = Math.abs(sinP);
+  const absCosP = Math.abs(cosP);
+  const vDir = cosP >= 0 ? 1 : -1; // +1 = upright (top faces camera), -1 = inverted (bottom faces camera)
+
+  const fovBoost = 1 + (fov / 100) * 0.28;
+  const diag = Math.ceil(Math.hypot(w, h) * fovBoost) + 8;
+  const liftMax = Math.ceil((vol.n - 1) * Math.max(room, 1) * Math.max(0.25, absCosP));
+  const shadowPad = shadow ? Math.ceil(vol.n * 1.45) : 0;
+  const cw = diag + 18 + shadowPad * 2;
+  const ch = Math.ceil(diag * absSinP) + liftMax * 2 + 28 + Math.ceil(shadowPad * Math.max(0.3, absSinP));
+  const cx = cw >> 1;
+  const midZ = (vol.n - 1) * 0.5;
+  const centerY = ch >> 1;
+  // Ground plane anchor for shadows & reflections
+  const baseY = centerY + Math.round(midZ * spacing * cosP);
+
+  ensureScratch(cw, ch);
+  const out32 = scratch.out32;
+  const out8 = scratch.out8;
+  const alphaMask = scratch.alpha;
+  const specMask = scratch.spec;
+  const shadowMask = scratch.shadow;
+  const depthBuf = scratch.depth;
+
+  out32.fill(0);
+  alphaMask.fill(0);
+  specMask.fill(0);
+  depthBuf.fill(0);
+
+  const rad = (angleDeg * Math.PI) / 180;
+  const ca = Math.cos(rad);
+  const sa = Math.sin(rad);
+  const invSinP = 1 / sinP;
+  const halfW = (w - 1) * 0.5;
+  const halfH = (h - 1) * 0.5;
+
+  const objLx = env.lx * ca + env.ly * sa;
+  const objLy = -env.lx * sa + env.ly * ca;
+  const objLz = env.lz;
+
+  const useLight = state.lighting;
+  const fovFactor = (fov / 100) * 0.24;
+  const shPacked = env.shPacked;
+
+  const zStep = (!isExport && state.playing && n > 180) ? Math.max(2, (n / 140) | 0) : 1;
+
+  // Traverse slices front-to-back relative to the 360° vertical camera pitch.
+  // When spacing > 0 and solidPack is active, extrude sub-steps between adjacent slices
+  // so 360° vertical & horizontal rotation never shows paper-thin gaps between layers.
+  const zStart = vDir >= 0 ? (n - 1) : 0;
+  const zEnd = vDir >= 0 ? -1 : n;
+  const zDelta = vDir >= 0 ? -zStep : zStep;
+
+  for (let z = zStart; vDir >= 0 ? z > zEnd : z < zEnd; z += zDelta) {
+    const b = bounds[z];
+    if (b.empty) continue;
+    const lift = Math.round((z - midZ) * spacing * cosP);
+    const nextZ = z + zDelta;
+    const hasNext = vDir >= 0 ? nextZ > zEnd : nextZ < zEnd;
+    const nextLift = hasNext ? Math.round((nextZ - midZ) * spacing * cosP) : lift;
+    const liftDiff = nextLift - lift;
+    // Sub-step vertical extrusion when solidPack is on and mode is not exploded, closing all slice gaps
+    const bridgeSteps = (state.solidPack && state.mode !== "exploded" && Math.abs(liftDiff) > 1)
+      ? Math.min(8, Math.abs(liftDiff))
+      : 1;
+
+    const zBase = z * area;
+    const depthRel = ((z - midZ) * vDir) / Math.max(1, midZ);
+    const pScale = 1 + depthRel * fovFactor;
+    const invP = 1 / Math.max(0.65, pScale);
+    const stepX = ca * invP;
+    const stepY = -sa * invP;
+
+    for (let sub = 0; sub < bridgeSteps; sub++) {
+      const subLift = lift + Math.round((liftDiff * sub) / bridgeSteps);
+      const yCenter = centerY - subLift;
+
+      sliceScreenBounds(b, w, h, cx, yCenter, ca * pScale, sa * pScale, sinP, cw, ch);
+      const xMin = _sb[0], xMax = _sb[1], yMin = _sb[2], yMax = _sb[3];
+      if (xMin > xMax || yMin > yMax) continue;
+
+      for (let y = yMin; y <= yMax; y++) {
+        const dy = (y - yCenter) * invSinP;
+        let sx = ((xMin - cx) * ca + dy * sa) * invP + halfW + 0.5;
+        let sy = (-(xMin - cx) * sa + dy * ca) * invP + halfH + 0.5;
+        let idx = y * cw + xMin;
+
+        for (let x = xMin; x <= xMax; x++, idx++, sx += stepX, sy += stepY) {
+          if (alphaMask[idx]) continue;
+          if (sx < 0 || sy < 0) continue;
+          const ix = sx | 0, iy = sy | 0;
+          if (ix >= w || iy >= h) continue;
+          const vIdx = zBase + iy * w + ix;
+          if (!occ[vIdx]) continue;
+
+          alphaMask[idx] = 1;
+          depthBuf[idx] = (ix - halfW) * sa + (iy - halfH) * ca + (z - midZ) * vDir * 0.45;
+          if (spec[vIdx]) specMask[idx] = 1;
+
+          const baseCol = bakedTex[vIdx];
+          if (!useLight) {
+            out32[idx] = baseCol;
+            continue;
+          }
+
+          const ndotl = normX[vIdx] * objLx + normY[vIdx] * objLy + normZ[vIdx] * objLz;
+          const band = ndotl > 0.34 ? 2 : (ndotl > -0.15 ? 1 : 0);
+          const lutOff = (band * 8 + bakedAO[vIdx]) * 3;
+          const r = ((baseCol & 255) * shadeLUT[lutOff]) >> 8;
+          const g = (((baseCol >> 8) & 255) * shadeLUT[lutOff + 1]) >> 8;
+          const bl = (((baseCol >> 16) & 255) * shadeLUT[lutOff + 2]) >> 8;
+          out32[idx] = 0xff000000
+            | ((bl > 255 ? 255 : bl) << 16)
+            | ((g > 255 ? 255 : g) << 8)
+            | (r > 255 ? 255 : r);
+        }
+      }
+    }
+  }
+
+  // 3. Optional 1px outer pixel outline
+  if (outline) {
+    const olPacked = env.olPacked;
+    for (let y = 1; y < ch - 1; y++) {
+      let idx = y * cw + 1;
+      for (let x = 1; x < cw - 1; x++, idx++) {
+        if (alphaMask[idx]) continue;
+        if (alphaMask[idx - 1] || alphaMask[idx + 1] || alphaMask[idx - cw] || alphaMask[idx + cw]) {
+          out32[idx] = olPacked;
+        }
+      }
+    }
+  }
+
+  // 4. Depth of Field
+  if (dofEnabled && dofStrength > 5) {
+    const focusPlane = Math.max(w, h) * 0.16 + focalDepthOffset;
+    const threshold = lerp(16, 4.5, dofStrength / 100);
+    const copy32 = scratch.dofCopy;
+    copy32.set(out32);
+    for (let y = 1; y < ch - 1; y++) {
+      for (let x = 1; x < cw - 1; x++) {
+        const idx = y * cw + x;
+        if (!alphaMask[idx]) continue;
+        const coc = Math.abs(depthBuf[idx] - focusPlane);
+        if (coc <= threshold) continue;
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nIdx = (y + dy) * cw + (x + dx);
+            if (!alphaMask[nIdx]) continue;
+            const c = copy32[nIdx];
+            sr += c & 255;
+            sg += (c >> 8) & 255;
+            sb += (c >> 16) & 255;
+            cnt++;
+          }
+        }
+        if (cnt > 0) {
+          const blend = Math.min(0.85, (coc - threshold) / 14);
+          const orig = copy32[idx];
+          const r = Math.round(lerp(orig & 255, sr / cnt, blend));
+          const g = Math.round(lerp((orig >> 8) & 255, sg / cnt, blend));
+          const b = Math.round(lerp((orig >> 16) & 255, sb / cnt, blend));
+          out32[idx] = 0xff000000 | (b << 16) | (g << 8) | r;
+        }
+      }
+    }
+  }
+
+  // 5. Multi-Radius Specular & Emissive Bloom Halo
+  if (state.bloomEnabled && useLight) {
+    const intensity = (state.bloomStrength / 100) * lerp(0.75, 1.35, env.nightW);
+    const r1 = Math.min(1.0, intensity * 0.72);
+    const r2 = Math.min(0.75, intensity * 0.34);
+    const r3 = Math.min(0.45, intensity * 0.14);
+
+    for (let y = 2; y < ch - 2; y++) {
+      for (let x = 2; x < cw - 2; x++) {
+        const idx = y * cw + x;
+        if (specMask[idx]) {
+          const dp = idx * 4;
+          out8[dp] = clampByte(out8[dp] + 18 * intensity);
+          out8[dp + 1] = clampByte(out8[dp + 1] + 18 * intensity);
+          out8[dp + 2] = clampByte(out8[dp + 2] + 22 * intensity);
+          continue;
+        }
+        let w = 0, src = -1;
+        if (specMask[idx - 1]) { w = r1; src = idx - 1; }
+        else if (specMask[idx + 1]) { w = r1; src = idx + 1; }
+        else if (specMask[idx - cw]) { w = r1; src = idx - cw; }
+        else if (specMask[idx + cw]) { w = r1; src = idx + cw; }
+        else if (specMask[idx - cw - 1]) { w = r2; src = idx - cw - 1; }
+        else if (specMask[idx - cw + 1]) { w = r2; src = idx - cw + 1; }
+        else if (specMask[idx + cw - 1]) { w = r2; src = idx + cw - 1; }
+        else if (specMask[idx + cw + 1]) { w = r2; src = idx + cw + 1; }
+        else if (specMask[idx - 2]) { w = r3; src = idx - 2; }
+        else if (specMask[idx + 2]) { w = r3; src = idx + 2; }
+        else if (specMask[idx - cw * 2]) { w = r3; src = idx - cw * 2; }
+        else if (specMask[idx + cw * 2]) { w = r3; src = idx + cw * 2; }
+
+        if (src < 0 || w <= 0.01) continue;
+        const sp = src * 4, dp = idx * 4;
+        if (out8[dp + 3] === 0) {
+          out8[dp] = out8[sp];
+          out8[dp + 1] = out8[sp + 1];
+          out8[dp + 2] = out8[sp + 2];
+          out8[dp + 3] = clampByte(w * 215);
+        } else {
+          out8[dp] = clampByte(out8[dp] + out8[sp] * w * 0.78);
+          out8[dp + 1] = clampByte(out8[dp + 1] + out8[sp + 1] * w * 0.78);
+          out8[dp + 2] = clampByte(out8[dp + 2] + out8[sp + 2] * w * 0.78);
+        }
+      }
+    }
+  }
+
+  scratch.ctx.putImageData(scratch.imgData, 0, 0);
+  scratch.cx = cx;
+  scratch.baseY = Math.max(centerY + Math.round(midZ * spacing * absCosP), baseY);
+  return scratch.canvas;
+}
+
+function drawFloorReflection(targetCtx, srcCanvas, dstX, dstY, scale, baseY, alpha) {
+  if (alpha <= 0.01) return;
+  const sw = srcCanvas.width;
+  const reflH = Math.min(srcCanvas.height - 2, Math.max(8, Math.round(baseY * 0.85)));
+  if (reflH <= 0) return;
+
+  targetCtx.save();
+  targetCtx.imageSmoothingEnabled = false;
+  targetCtx.globalAlpha = alpha * 0.68;
+  targetCtx.translate(dstX, dstY + (baseY + reflH * 0.72) * scale);
+  targetCtx.scale(1, -0.72);
+  targetCtx.drawImage(
+    srcCanvas,
+    0, Math.max(0, baseY - reflH), sw, reflH,
+    0, 0, sw * scale, reflH * scale
+  );
+  targetCtx.restore();
+}
+
+/**
+ * Renders a Blender-style 3D ground plane on the Z = 0 floor with perspective-foreshortened
+ * major/minor grid lines, colored X (red) and Y (green) axes, and a Z (blue) origin tick.
+ */
+function drawBlenderGroundPlane(targetCtx, cw, ch, centerX, centerY, s, env) {
+  if (!state.planeEnabled || state.mode === "views") return;
+
+  const pitchRad = (((state.pitch % 360) + 360) % 360) * (Math.PI / 180);
+  const rawSinP = Math.sin(pitchRad);
+  const sinP = Math.abs(rawSinP) < 0.08 ? (rawSinP >= 0 ? 0.08 : -0.08) : rawSinP;
+  const cosP = Math.cos(pitchRad);
+
+  const yawRad = (state.angle * Math.PI) / 180;
+  const ca = Math.cos(yawRad);
+  const sa = Math.sin(yawRad);
+
+  // Align ground plane vertically with the bottom (z = 0) of the active/selected model
+  const refModel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  const spacing = state.mode === "exploded"
+    ? 1.0 + (0.5 - 0.5 * Math.cos(state.explodePhase)) * 2.2
+    : state.spacing;
+  const halfHeightOffset = ((refModel.vol.n - 1) * 0.5) * spacing * cosP * s;
+  const planeOriginY = centerY + halfHeightOffset;
+
+  const projectFloor = (wx, wy) => {
+    const rx = wx * ca - wy * sa;
+    const ry = (wx * sa + wy * ca) * sinP;
+    return [centerX + rx * s, planeOriginY + ry * s];
+  };
+
+  const isDark = env.nightW > 0.45;
+  const minorStroke = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(23, 23, 23, 0.065)";
+  const majorStroke = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(23, 23, 23, 0.14)";
+  const xAxisStroke = isDark ? "rgba(248, 113, 113, 0.72)" : "rgba(220, 38, 38, 0.65)";
+  const yAxisStroke = isDark ? "rgba(74, 222, 128, 0.72)" : "rgba(22, 163, 74, 0.65)";
+  const zAxisStroke = isDark ? "rgba(96, 165, 250, 0.55)" : "rgba(37, 99, 235, 0.48)";
+
+  // Adaptive Blender grid subdivision spacing based on current zoom scale
+  const minorStep = s >= 10 ? 4 : (s >= 4 ? 8 : 16);
+  const majorEvery = 4;
+  const gridCount = 24;
+  const halfExtent = minorStep * gridCount;
+
+  targetCtx.save();
+
+  // Radial vignette clip so the ground plane fades naturally into the horizon like Blender's viewport
+  const maxR = Math.max(cw, ch) * 0.62;
+  const grad = targetCtx.createRadialGradient(centerX, planeOriginY, maxR * 0.15, centerX, planeOriginY, maxR);
+  grad.addColorStop(0, "rgba(0,0,0,1)");
+  grad.addColorStop(0.72, "rgba(0,0,0,0.65)");
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+
+  // Draw minor & major grid lines
+  for (let i = -gridCount; i <= gridCount; i++) {
+    if (i === 0) continue; // Axes drawn separately in red/green
+    const coord = i * minorStep;
+    const isMajor = (i % majorEvery) === 0;
+    targetCtx.strokeStyle = isMajor ? majorStroke : minorStroke;
+    targetCtx.lineWidth = isMajor ? 1.25 : 1;
+
+    // Line parallel to Y axis (constant X)
+    const [x0, y0] = projectFloor(coord, -halfExtent);
+    const [x1, y1] = projectFloor(coord, halfExtent);
+    targetCtx.beginPath();
+    targetCtx.moveTo(x0, y0);
+    targetCtx.lineTo(x1, y1);
+    targetCtx.stroke();
+
+    // Line parallel to X axis (constant Y)
+    const [x2, y2] = projectFloor(-halfExtent, coord);
+    const [x3, y3] = projectFloor(halfExtent, coord);
+    targetCtx.beginPath();
+    targetCtx.moveTo(x2, y2);
+    targetCtx.lineTo(x3, y3);
+    targetCtx.stroke();
+  }
+
+  // Blender World X Axis (Red)
+  const [xx0, xy0] = projectFloor(-halfExtent, 0);
+  const [xx1, xy1] = projectFloor(halfExtent, 0);
+  targetCtx.strokeStyle = xAxisStroke;
+  targetCtx.lineWidth = 1.6;
+  targetCtx.beginPath();
+  targetCtx.moveTo(xx0, xy0);
+  targetCtx.lineTo(xx1, xy1);
+  targetCtx.stroke();
+
+  // Blender World Y Axis (Green)
+  const [yx0, yy0] = projectFloor(0, -halfExtent);
+  const [yx1, yy1] = projectFloor(0, halfExtent);
+  targetCtx.strokeStyle = yAxisStroke;
+  targetCtx.lineWidth = 1.6;
+  targetCtx.beginPath();
+  targetCtx.moveTo(yx0, yy0);
+  targetCtx.lineTo(yx1, yy1);
+  targetCtx.stroke();
+
+  // Subtle Blender Z-Up Origin Axis Indicator (Blue)
+  const zHeight = Math.min(36 * s, ch * 0.22) * cosP;
+  targetCtx.strokeStyle = zAxisStroke;
+  targetCtx.lineWidth = 1.25;
+  targetCtx.setLineDash([3, 3]);
+  targetCtx.beginPath();
+  targetCtx.moveTo(centerX, planeOriginY);
+  targetCtx.lineTo(centerX, planeOriginY - zHeight);
+  targetCtx.stroke();
+  targetCtx.setLineDash([]);
+
+  // Blender 3D Cursor ring at world origin (0, 0, 0)
+  const [ox, oy] = projectFloor(0, 0);
+  targetCtx.strokeStyle = isDark ? "rgba(255,255,255,0.45)" : "rgba(23,23,23,0.35)";
+  targetCtx.lineWidth = 1.2;
+  targetCtx.beginPath();
+  targetCtx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+  targetCtx.stroke();
+
+  // Soft horizon fade around outer perimeter
+  const edgeFade = targetCtx.createRadialGradient(centerX, planeOriginY, maxR * 0.42, centerX, planeOriginY, maxR * 1.05);
+  edgeFade.addColorStop(0, `rgba(${env.bgR}, ${env.bgG}, ${env.bgB}, 0)`);
+  edgeFade.addColorStop(1, `rgba(${env.bgR}, ${env.bgG}, ${env.bgB}, 0.94)`);
+  targetCtx.fillStyle = edgeFade;
+  targetCtx.fillRect(0, 0, cw, ch);
+
+  targetCtx.restore();
+}
+
+function getCachedModelFrame(m, maxSlices, spacing, room) {
+  const animTag = state.playing && maxSlices > 180 ? "spin" : "hq";
+  const effAngle = (((state.angle + m.rotOffset) % 360) + 360) % 360;
+  const effPitch = (((state.pitch + (m.pitchOffset || 0)) % 360) + 360) % 360;
+  const key = `${m.id}|${m.vol.n}|${maxSlices}|${animTag}|${effAngle.toFixed(1)}|${effPitch.toFixed(1)}|${state.solidPack ? 1 : 0}|${spacing.toFixed(3)}|${room.toFixed(3)}|${state.fov}|${state.dofEnabled ? state.dofStrength : 0}|${state.timeOfDay}|${Math.round(state.sunAngle)}|${state.textureEnabled ? 1 : 0}|${state.bloomEnabled ? state.bloomStrength : 0}|${state.lighting ? 1 : 0}|${state.shadow ? 1 : 0}|${state.outline ? 1 : 0}|${m.y.toFixed(1)}`;
+  const cached = modelRenderCache.get(key);
+  if (cached) return cached;
+
+  const buf = rasterizeStackIntoScratch({
+    vol: m.vol,
+    angleDeg: state.angle + m.rotOffset,
+    pitchDeg: state.pitch + (m.pitchOffset || 0),
+    spacing,
+    maxSlices,
+    shadow: state.shadow,
+    outline: state.outline,
+    room,
+    focalDepthOffset: -m.y * 0.4,
+    isExport: false,
+  });
+
+  const copy = document.createElement("canvas");
+  copy.width = buf.width;
+  copy.height = buf.height;
+  copy.getContext("2d").drawImage(buf, 0, 0);
+  const entry = { canvas: copy, cx: scratch.cx, baseY: scratch.baseY };
+
+  if (modelRenderCache.size > 32) {
+    modelRenderCache.delete(modelRenderCache.keys().next().value);
+  }
+  modelRenderCache.set(key, entry);
+  return entry;
+}
+
+function drawFrame() {
+  const rect = stage.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cw = Math.max(1, Math.round(rect.width * dpr));
+  const ch = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+
+  const env = getLightingEnv(state.timeOfDay, state.sunAngle);
+  const s = state.scale * dpr;
+  const centerX = cw * 0.5 + state.camPanX * dpr;
+  const centerY = ch * 0.52 + state.camPanY * dpr;
+  const sinPitchAbs = Math.max(0.25, Math.abs(Math.sin((state.pitch * Math.PI) / 180)));
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = env.bgHex;
+  ctx.fillRect(0, 0, cw, ch);
+
+  drawBlenderGroundPlane(ctx, cw, ch, centerX, centerY, s, env);
+
+  if (!state.planeEnabled && state.activeModel === "all" && state.mode === "turntable") {
+    ctx.fillStyle = env.nightW > 0.45 ? "rgba(163,163,163,0.14)" : "rgba(23,23,23,0.06)";
+    const step = Math.max(12, Math.round(16 * s));
+    for (let gy = Math.round(centerY % step); gy < ch; gy += step) {
+      for (let gx = Math.round(centerX % step); gx < cw; gx += step) {
+        ctx.fillRect(gx, gy, Math.max(1, Math.round(dpr)), Math.max(1, Math.round(dpr)));
+      }
+    }
+  }
+
+  const targetModel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+
+  if (state.mode === "views" && targetModel && targetModel.refs) {
+    const refs = targetModel.refs;
+    const views = [
+      { label: "Top", img: refs.topCanvas },
+      { label: "Side", img: refs.sideCanvas },
+      { label: "Front", img: refs.frontCanvas },
+      { label: "Back", img: refs.backCanvas },
+    ];
+    const vScale = Math.max(2, Math.min(14, Math.floor(Math.min(cw * 0.16, ch * 0.34) / Math.max(targetModel.vol.w, targetModel.vol.n))));
+    const gap = Math.round(28 * dpr);
+    const totalW = views.reduce((acc, v) => acc + v.img.width * vScale, 0) + gap * (views.length - 1);
+    let vx = Math.round((cw - totalW) * 0.5);
+    const vy = Math.round(ch * 0.36);
+
+    ctx.font = `400 ${Math.round(11 * dpr)}px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = env.nightW > 0.45 ? "#a3a3a3" : "#737373";
+    for (const v of views) {
+      const vw = v.img.width * vScale, vh = v.img.height * vScale;
+      ctx.drawImage(v.img, vx, vy - Math.round(vh * 0.5), vw, vh);
+      ctx.fillText(`${v.label} (${v.img.width}×${v.img.height})`, vx, vy + Math.round(vh * 0.5) + Math.round(16 * dpr));
+      vx += vw + gap;
+    }
+
+    const stripScale = Math.max(1, Math.min(4, Math.floor((cw * 0.86) / refs.stripCanvas.width)));
+    const sw = refs.stripCanvas.width * stripScale;
+    const sh = refs.stripCanvas.height * stripScale;
+    const sx = Math.round((cw - sw) * 0.5);
+    const sy = Math.round(ch * 0.72);
+    ctx.drawImage(refs.stripCanvas, sx, sy, sw, sh);
+    ctx.fillText(`Slice strip (${targetModel.vol.n} slices · ${targetModel.vol.w}×${targetModel.vol.h}px)`, sx, sy - Math.round(8 * dpr));
+    return;
+  }
+
+  const list = getVisibleModels().map((m) => ({
+    model: m,
+    sx: centerX + m.x * s,
+    sy: centerY + m.y * s * sinPitchAbs,
+  }));
+  list.sort((a, b) => a.sy - b.sy);
+
+  const spacing = state.mode === "exploded"
+    ? 1.0 + (0.5 - 0.5 * Math.cos(state.explodePhase)) * 2.2
+    : state.spacing;
+
+  for (const item of list) {
+    const m = item.model;
+    const maxSlices = state.mode === "scan"
+      ? Math.max(1, Math.min(m.vol.n, Math.round(state.scanZ)))
+      : m.vol.n;
+
+    const frame = getCachedModelFrame(
+      m,
+      maxSlices,
+      spacing,
+      state.mode === "exploded" ? Math.max(spacing, 3.2) : spacing
+    );
+
+    const drawX = Math.round(item.sx - frame.cx * s);
+    const drawY = Math.round(item.sy - frame.baseY * s);
+    const drawW = frame.canvas.width * s;
+    const drawH = frame.canvas.height * s;
+
+    if (state.reflectionEnabled && state.mode !== "exploded") {
+      const reflAlpha = lerp(0.28, 0.42, env.nightW);
+      drawFloorReflection(ctx, frame.canvas, drawX, drawY, s, frame.baseY, reflAlpha);
+    }
+    ctx.drawImage(frame.canvas, drawX, drawY, drawW, drawH);
+
+    m.screenRect.x = drawX / dpr;
+    m.screenRect.y = drawY / dpr;
+    m.screenRect.w = drawW / dpr;
+    m.screenRect.h = drawH / dpr;
+  }
+}
+
+const camKeys = { up: false, down: false, left: false, right: false, spinL: false, spinR: false, tiltU: false, tiltD: false };
+
+function syncYawUI(deg) {
+  const v = Math.round(((deg % 360) + 360) % 360);
+  setRangeValue(els.angle, v);
+  els.angleOut.textContent = `${v}°`;
+  setRangeValue(els.sbYaw, v);
+  els.sbYawOut.textContent = `${v}°`;
+}
+
+function syncPitchUI(deg) {
+  const v = Math.round(((deg % 360) + 360) % 360);
+  setRangeValue(els.pitch, v);
+  els.pitchOut.textContent = `${v}°`;
+  setRangeValue(els.bottomPitch, v);
+  els.bottomPitchOut.textContent = `${v}°`;
+}
+
+let lastT = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+
+  const panSpeed = 260 * dt;
+  if (camKeys.left)  { state.camPanX += panSpeed; state.dirty = true; }
+  if (camKeys.right) { state.camPanX -= panSpeed; state.dirty = true; }
+  if (camKeys.up)    { state.camPanY += panSpeed; state.dirty = true; }
+  if (camKeys.down)  { state.camPanY -= panSpeed; state.dirty = true; }
+  if (camKeys.spinL) {
+    state.angle = (state.angle - 90 * dt + 360) % 360;
+    syncYawUI(state.angle);
+    state.dirty = true;
+  }
+  if (camKeys.spinR) {
+    state.angle = (state.angle + 90 * dt) % 360;
+    syncYawUI(state.angle);
+    state.dirty = true;
+  }
+  if (camKeys.tiltU) {
+    state.pitch = (state.pitch + 90 * dt) % 360;
+    syncPitchUI(state.pitch);
+    state.dirty = true;
+  }
+  if (camKeys.tiltD) {
+    state.pitch = (state.pitch - 90 * dt + 360) % 360;
+    syncPitchUI(state.pitch);
+    state.dirty = true;
+  }
+
+  if (state.playing) {
+    if (state.mode === "turntable") {
+      state.angle = (state.angle + dt * 42) % 360;
+      syncYawUI(state.angle);
+      if (state.spinVertical) {
+        state.pitch = (state.pitch + dt * 28) % 360;
+        syncPitchUI(state.pitch);
+      }
+      state.dirty = true;
+    } else if (state.mode === "scan") {
+      const m = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+      state.scanZ += dt * Math.max(10, m.vol.n * 0.45);
+      if (state.scanZ > m.vol.n + 6) state.scanZ = 1;
+      state.dirty = true;
+    } else if (state.mode === "exploded") {
+      state.explodePhase += dt * 1.7;
+      state.angle = (state.angle + dt * 26) % 360;
+      syncYawUI(state.angle);
+      if (state.spinVertical) {
+        state.pitch = (state.pitch + dt * 22) % 360;
+        syncPitchUI(state.pitch);
+      }
+      state.dirty = true;
+    }
+  }
+
+  if (state.dirty) {
+    drawFrame();
+    state.dirty = false;
+  }
+  requestAnimationFrame(tick);
+}
+
+// ============================================================================
+// 7. STAGE INTERACTION (360° Horizontal/Vertical Orbit, Drag Model, Zoom)
+// ============================================================================
+function resetModelPositions() {
+  MODELS.newsbox.x = -34; MODELS.newsbox.y = -12; MODELS.newsbox.rotOffset = 0; MODELS.newsbox.pitchOffset = 0;
+  MODELS.pouch.x = 34;    MODELS.pouch.y = -10;   MODELS.pouch.rotOffset = 0;   MODELS.pouch.pitchOffset = 0;
+  MODELS.cash.x = -26;    MODELS.cash.y = 24;     MODELS.cash.rotOffset = 0;    MODELS.cash.pitchOffset = 0;
+  MODELS.template.x = 28; MODELS.template.y = 24; MODELS.template.rotOffset = 0; MODELS.template.pitchOffset = 0;
+  if (MODELS.custom) { MODELS.custom.x = 0; MODELS.custom.y = 0; MODELS.custom.rotOffset = 0; MODELS.custom.pitchOffset = 0; }
+  state.camPanX = 0;
+  state.camPanY = 0;
+  syncModelRotUI();
+}
+
+function syncModelRotUI() {
+  const sel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  const deg = Math.round(((sel.rotOffset % 360) + 360) % 360);
+  const pDeg = Math.round((((sel.pitchOffset || 0) % 360) + 360) % 360);
+  setRangeValue(els.modelRot, deg);
+  els.modelRotOut.textContent = `${deg}°`;
+  setRangeValue(els.modelPitch, pDeg);
+  els.modelPitchOut.textContent = `${pDeg}°`;
+  els.rotModelTag.textContent = `(${sel.label})`;
+  els.exportTargetTag.textContent = sel.label;
+}
+
+function setSelectedModelRotation(deg) {
+  const sel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  sel.rotOffset = ((deg % 360) + 360) % 360;
+  syncModelRotUI();
+  state.dirty = true;
+}
+
+function setSelectedModelPitch(deg) {
+  const sel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  sel.pitchOffset = ((deg % 360) + 360) % 360;
+  syncModelRotUI();
+  state.dirty = true;
+}
+
+function setActiveModel(id) {
+  state.activeModel = id;
+  if (id !== "all" && MODELS[id]) {
+    state.selectedId = id;
+    MODELS[id].x = 0;
+    MODELS[id].y = 0;
+    state.camPanX = 0;
+    state.camPanY = 0;
+  } else if (id === "all") {
+    resetModelPositions();
+  }
+  els.modelPill.querySelectorAll("button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.model === id));
+  });
+  syncModelRotUI();
+  renderPapercraftPreview();
+  state.dirty = true;
+}
+
+els.modelPill.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-model]");
+  if (btn) setActiveModel(btn.dataset.model);
+});
+
+let dragState = null;
+stage.addEventListener("pointerdown", (e) => {
+  const rect = stage.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+
+  const visible = getVisibleModels().slice().reverse();
+  let hitModel = null;
+  if (e.button === 0 && state.mode !== "views") {
+    for (const m of visible) {
+      const r = m.screenRect;
+      if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+        hitModel = m;
+        break;
+      }
+    }
+  }
+
+  stage.setPointerCapture(e.pointerId);
+  if (hitModel && e.shiftKey) {
+    state.selectedId = hitModel.id;
+    syncModelRotUI();
+    renderPapercraftPreview();
+    stage.classList.add("dragging-item");
+    dragState = {
+      type: "modelRotate",
+      model: hitModel,
+      startX: e.clientX,
+      startY: e.clientY,
+      origRot: hitModel.rotOffset,
+      origPitch: hitModel.pitchOffset || 0,
+    };
+  } else if (hitModel) {
+    state.selectedId = hitModel.id;
+    syncModelRotUI();
+    renderPapercraftPreview();
+    stage.classList.add("dragging-item");
+    dragState = {
+      type: "model",
+      model: hitModel,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: hitModel.x,
+      origY: hitModel.y,
+    };
+  } else if (e.shiftKey) {
+    dragState = {
+      type: "sun",
+      startX: e.clientX,
+      origSun: state.sunAngle,
+    };
+  } else if (e.button === 1 || e.button === 2 || e.altKey) {
+    stage.classList.add("panning");
+    dragState = {
+      type: "pan",
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: state.camPanX,
+      origPanY: state.camPanY,
+    };
+  } else {
+    state.playing = false;
+    syncPlayUI();
+    dragState = {
+      type: "orbit",
+      startX: e.clientX,
+      startY: e.clientY,
+      origAngle: state.angle,
+      origPitch: state.pitch,
+    };
+  }
+  state.dirty = true;
+});
+
+stage.addEventListener("pointermove", (e) => {
+  if (!dragState) return;
+  const dx = e.clientX - dragState.startX;
+  const dy = e.clientY - dragState.startY;
+  const sinP = Math.max(0.25, Math.abs(Math.sin((state.pitch * Math.PI) / 180)));
+  if (dragState.type === "model") {
+    dragState.model.x = dragState.origX + dx / state.scale;
+    dragState.model.y = dragState.origY + dy / (state.scale * sinP);
+  } else if (dragState.type === "modelRotate") {
+    dragState.model.rotOffset = ((dragState.origRot + dx * 0.85) % 360 + 360) % 360;
+    dragState.model.pitchOffset = ((dragState.origPitch + dy * 0.85) % 360 + 360) % 360;
+    syncModelRotUI();
+  } else if (dragState.type === "sun") {
+    state.sunAngle = ((dragState.origSun + dx * 0.7) % 360 + 360) % 360;
+    setRangeValue(els.sun, Math.round(state.sunAngle));
+  } else if (dragState.type === "pan") {
+    state.camPanX = dragState.origPanX + dx;
+    state.camPanY = dragState.origPanY + dy;
+  } else if (dragState.type === "orbit") {
+    state.angle = ((dragState.origAngle + dx * 0.65) % 360 + 360) % 360;
+    state.pitch = ((dragState.origPitch + dy * 0.65) % 360 + 360) % 360;
+    syncYawUI(state.angle);
+    syncPitchUI(state.pitch);
+  }
+  state.dirty = true;
+});
+
+stage.addEventListener("pointerup", () => {
+  dragState = null;
+  stage.classList.remove("dragging-item", "panning");
+});
+stage.addEventListener("contextmenu", (e) => e.preventDefault());
+
+stage.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const step = state.scale >= 25 ? 4 : (state.scale >= 10 ? 2 : 1);
+  const next = Math.max(1, Math.min(100, state.scale + (e.deltaY < 0 ? step : -step)));
+  if (next !== state.scale) {
+    state.scale = next;
+    setRangeValue(els.scale, next);
+    els.scaleOut.textContent = `${next}x`;
+    state.dirty = true;
+  }
+}, { passive: false });
+
+// ============================================================================
+// 8. IMAGE UPLOAD, RE-CARVE, GAP FILL & DRAG-AND-DROP HANDLERS
+// ============================================================================
+function applyCarvedImage(img, rawName) {
+  const cleanName = (rawName || "custom").replace(/\.[^.]+$/, "").slice(0, 18) || "Custom";
+  const { vol, method } = carveImageToVolume(img, cleanName, {
+    carveMode: state.carveMode,
+    slices: state.carveSlices,
+    colors: state.carveColors,
+    bgTol: state.carveBgTol,
+    roundLathe: state.carveRound,
+    solidPack: state.solidPack,
+    fillGaps: state.fillGaps,
+    fillGapPasses: state.fillGapPasses,
+    fillSymmetry: state.fillSymmetry,
+    bgRemove: state.bgRemove,
+    bgHoles: state.bgHoles,
+    bgFrames: state.bgFrames,
+    bgPick: state.bgPick,
+    bgPickXY: state.bgPickXY,
+    panelAssign: state.panelAssign,
+    dimsFrom: state.dimsFrom,
+  });
+
+  if (!MODELS.custom) {
+    MODELS.custom = { id: "custom", label: cleanName, vol, refs: null, x: 0, y: 0, rotOffset: 0, pitchOffset: 0, screenRect: { x: 0, y: 0, w: 0, h: 0 } };
+    MODEL_ORDER.push("custom");
+    const btn = document.createElement("button");
+    btn.dataset.model = "custom";
+    btn.innerHTML = `<span class="dot" style="background:#f97316"></span>${cleanName}`;
+    els.modelPill.insertBefore(btn, els.modelPill.querySelector('[data-model="all"]'));
+  } else {
+    MODELS.custom.label = cleanName;
+    MODELS.custom.vol = vol;
+    const btn = els.modelPill.querySelector('[data-model="custom"]');
+    if (btn) btn.innerHTML = `<span class="dot" style="background:#f97316"></span>${cleanName}`;
+  }
+
+  MODELS.custom.refs = buildReferenceCanvases(vol);
+  invalidateModelCache();
+
+  const rect = stage.getBoundingClientRect();
+  const estPx = Math.max(vol.w, vol.h) * 0.6 + vol.n * state.spacing + 24;
+  const idealScale = Math.max(2, Math.min(12, Math.floor((Math.min(rect.width, rect.height) * 0.56) / Math.max(16, estPx))));
+  state.scale = idealScale;
+  setRangeValue(els.scale, idealScale);
+  els.scaleOut.textContent = `${idealScale}x`;
+
+  setActiveModel("custom");
+  els.hintText.textContent = `Carved "${cleanName}" via ${method} · ${vol.w}×${vol.h}×${vol.n} voxels`;
+}
+
+function loadUploadedFile(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    state.lastUploadedImg = img;
+    state.lastUploadedName = file.name;
+    state.panelAssign = null; state.bgPick = null; state.bgPickXY = null;
+    applyCarvedImage(img, file.name);
+    URL.revokeObjectURL(url);
+    if (lastCarveInfo.is4 && lastCarveInfo.err > 0.15 && window.openPanelDialog) {
+      els.hintText.textContent = "Panels look inconsistent — assign Top, Side, Front, and Back manually";
+      window.openPanelDialog();
+    }
+  };
+  img.src = url;
+}
+
+function recarveIfCustom() {
+  if (state.lastUploadedImg) {
+    applyCarvedImage(state.lastUploadedImg, state.lastUploadedName);
+  }
+}
+
+els.applyGapFillBtn.addEventListener("click", () => {
+  const m = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  if (!m) return;
+  const v = m.vol;
+  fillVoxelCorrespondenceGaps(v.w, v.h, v.n, v.occ, v.rgb, v.rgb32, state.fillGapPasses, state.fillSymmetry);
+  if (state.solidPack) {
+    packSolidVolume(v.w, v.h, v.n, v.occ, v.rgb, v.rgb32);
+  }
+  m.vol = finalizeVolume(v.name, v.w, v.h, v.n, v.occ, v.rgb, v.rgb32, v.material, v.spec);
+  m.refs = buildReferenceCanvases(m.vol);
+  invalidateModelCache();
+  renderPapercraftPreview();
+  state.dirty = true;
+  els.hintText.textContent = `Packed & filled gaps on "${m.label}" (${state.fillGapPasses} passes)`;
+});
+
+els.uploadBtn.addEventListener("click", () => els.uploadInput.click());
+els.uploadInput.addEventListener("change", (e) => {
+  if (e.target.files && e.target.files[0]) loadUploadedFile(e.target.files[0]);
+  e.target.value = "";
+});
+
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  document.body.classList.add("drag-over");
+});
+window.addEventListener("dragleave", (e) => {
+  if (e.target === document.documentElement) document.body.classList.remove("drag-over");
+});
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  document.body.classList.remove("drag-over");
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+    loadUploadedFile(e.dataTransfer.files[0]);
+  }
+});
+
+// ============================================================================
+// 9. PANEL ASSIGNMENT & BACKGROUND DIALOG
+// ============================================================================
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const back = $("pdlgBack"), pCanvas = $("pdlgCanvas"), sheet = $("pdlgSheet");
+  const ROLES = [["top", "Top (roof)"], ["side", "Side (right)"], ["front", "Front"], ["back", "Back"]];
+  const COLORS = ["#dc2626", "#2563eb", "#16a34a", "#d97706"];
+  let ras = null, clean = null, found = null, picking = false;
+  let draft = null;
+  let tol = 28, bgOn = true, holes = false, framesOn = true, nFrames = 0, pick = null, pickXY = null, dims = "top";
+
+  const checker = (c, w, h) => {
+    const t = Math.max(8, Math.round(Math.max(w, h) / 70));
+    for (let y = 0; y < h; y += t) for (let x = 0; x < w; x += t) {
+      c.fillStyle = ((x / t + y / t) & 1) ? "#f4f4f5" : "#e4e4e7"; c.fillRect(x, y, t, t);
+    }
+  };
+
+  function analyze() {
+    const img = state.lastUploadedImg;
+    if (!img) { found = null; clean = null; return; }
+    if (!ras) ras = rasterizeImage(img);
+    const r = prepareSheet(ras.raw, ras.sw, ras.sh, tol, { remove: bgOn, holes, pick, pickXY, frames: framesOn });
+    clean = r.clean; nFrames = r.frames;
+    found = findViews(clean, ras.sw, ras.sh);
+  }
+
+  function autoDraft() {
+    draft = {};
+    ROLES.forEach(([r], k) => { draft[r] = { i: (found && found.err <= 0.15) ? found.autoIdx[k] : k, flip: false }; });
+  }
+
+  function drawSheet() {
+    if (!ras) return;
+    pCanvas.width = ras.sw; pCanvas.height = ras.sh;
+    const pCtx = pCanvas.getContext("2d");
+    checker(pCtx, ras.sw, ras.sh);
+    const tmp = document.createElement("canvas"); tmp.width = ras.sw; tmp.height = ras.sh;
+    tmp.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(clean), ras.sw, ras.sh), 0, 0);
+    pCtx.drawImage(tmp, 0, 0);
+    if (found) {
+      pCtx.lineWidth = Math.max(3, ras.sw / 260);
+      pCtx.font = `500 ${Math.round(ras.sw / 18)}px "IBM Plex Sans", system-ui, sans-serif`;
+      found.panels.forEach((v, i) => {
+        const b = v.box; pCtx.strokeStyle = COLORS[i]; pCtx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+        pCtx.fillStyle = COLORS[i]; pCtx.fillText(String(i + 1), b.x0 + 8, b.y0 + ras.sw / 16);
+      });
+    }
+  }
+
+  function thumb(cv, view, flip) {
+    cv.width = view.w; cv.height = view.h;
+    const v = flip ? flipViewX(view) : view;
+    cv.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(v.data), v.w, v.h), 0, 0);
+  }
+
+  function renderRoles() {
+    const box = $("pdlgRoles"); box.innerHTML = "";
+    ROLES.forEach(([role, label]) => {
+      const card = document.createElement("div"); card.className = "pdlg-role";
+      const opts = [0, 1, 2, 3].map((i) => `<option value="${i}" ${draft[role].i === i ? "selected" : ""}>Panel ${i + 1}</option>`).join("");
+      card.innerHTML = `<b>${label}</b><canvas></canvas>
+        <div class="pdlg-row"><select>${opts}</select><label><input type="checkbox" ${draft[role].flip ? "checked" : ""}/> Flip X</label></div>`;
+      const cv = card.querySelector("canvas"), sel = card.querySelector("select"), chk = card.querySelector("input");
+      if (found) thumb(cv, found.panels[draft[role].i], draft[role].flip);
+      sel.addEventListener("change", () => { draft[role].i = Number(sel.value); if (found) thumb(cv, found.panels[draft[role].i], draft[role].flip); });
+      chk.addEventListener("change", () => { draft[role].flip = chk.checked; if (found) thumb(cv, found.panels[draft[role].i], draft[role].flip); });
+      box.appendChild(card);
+    });
+  }
+
+  function status() {
+    const el = $("pdlgStatus");
+    if (!found) el.textContent = "Could not find 4 separate panels. Try adjusting tolerance or colour, or use Sculpt mode.";
+    else el.textContent = `4 panels found · proportion error ${found.err.toFixed(2)} ${found.err > 0.15 ? "(inconsistent — assign manually)" : "(consistent)"}${nFrames ? ` · template guides stripped` : ""}`;
+    const bg = pick || (ras ? estimateBg(ras.raw, ras.sw, ras.sh) : [255, 255, 255]);
+    $("pdlgSwatch").style.background = `rgb(${bg[0]},${bg[1]},${bg[2]})`;
+  }
+
+  function refresh(keepDraft) {
+    analyze(); drawSheet(); if (!keepDraft || !draft) autoDraft(); renderRoles(); status();
+  }
+
+  window.openPanelDialog = function () {
+    if (!state.lastUploadedImg) { els.hintText.textContent = "Upload an image first, then open Panels and background"; return; }
+    ras = null;
+    tol = state.carveBgTol; bgOn = state.bgRemove; holes = state.bgHoles; framesOn = state.bgFrames; pick = state.bgPick; pickXY = state.bgPickXY; dims = state.dimsFrom;
+    $("pdlgBgOn").checked = bgOn;
+    $("pdlgHoles").checked = holes;
+    $("pdlgFrames").checked = framesOn;
+    setRangeValue($("pdlgTol"), tol);
+    $("pdlgTolOut").textContent = String(tol);
+    $("pdlgDims").value = dims;
+    analyze();
+    if (state.panelAssign && found) draft = JSON.parse(JSON.stringify(state.panelAssign)); else autoDraft();
+    drawSheet(); renderRoles(); status();
+    back.classList.add("open");
+  };
+  const close = () => { back.classList.remove("open"); picking = false; sheet.classList.remove("picking"); $("pdlgPick").classList.remove("on"); };
+
+  $("panelDlgBtn").addEventListener("click", window.openPanelDialog);
+  $("pdlgClose").addEventListener("click", close);
+  back.addEventListener("pointerdown", (e) => { if (e.target === back) close(); });
+  back.addEventListener("keydown", (e) => e.stopPropagation());
+
+  let t = null; const later = () => { clearTimeout(t); t = setTimeout(() => refresh(true), 120); };
+  $("pdlgBgOn").addEventListener("change", (e) => { bgOn = e.target.checked; refresh(true); });
+  $("pdlgFrames").addEventListener("change", (e) => { framesOn = e.target.checked; refresh(true); });
+  $("pdlgHoles").addEventListener("change", (e) => { holes = e.target.checked; refresh(true); });
+  $("pdlgTol").addEventListener("input", (e) => { tol = Number(e.target.value); $("pdlgTolOut").textContent = String(tol); later(); });
+  $("pdlgDims").addEventListener("change", (e) => { dims = e.target.value; });
+
+  $("pdlgPick").addEventListener("click", () => {
+    picking = !picking; sheet.classList.toggle("picking", picking); $("pdlgPick").classList.toggle("on", picking);
+    if (picking) $("pdlgStatus").textContent = "Click the background colour on the sheet";
+  });
+  pCanvas.addEventListener("click", (e) => {
+    if (!picking || !ras) return;
+    const r = pCanvas.getBoundingClientRect();
+    const x = Math.min(ras.sw - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * ras.sw)));
+    const y = Math.min(ras.sh - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * ras.sh)));
+    const p = (y * ras.sw + x) * 4;
+    pick = [ras.raw[p], ras.raw[p + 1], ras.raw[p + 2]]; pickXY = [x, y];
+    picking = false; sheet.classList.remove("picking"); $("pdlgPick").classList.remove("on");
+    refresh(true);
+  });
+
+  $("pdlgAuto").addEventListener("click", () => {
+    pick = null; pickXY = null; tol = 28;
+    setRangeValue($("pdlgTol"), 28);
+    $("pdlgTolOut").textContent = "28";
+    refresh(false);
+  });
+  $("pdlgSwapTS").addEventListener("click", () => { const f = draft.front; draft.front = draft.back; draft.back = f; renderRoles(); });
+  $("pdlgApply").addEventListener("click", () => {
+    state.carveBgTol = tol;
+    setRangeValue(els.carveBgRange, tol);
+    els.carveBgOut.textContent = String(tol);
+    state.bgRemove = bgOn; state.bgHoles = holes; state.bgFrames = framesOn; state.bgPick = pick; state.bgPickXY = pickXY; state.dimsFrom = dims;
+    state.panelAssign = found ? JSON.parse(JSON.stringify(draft)) : null;
+    if (state.carveMode === "sculpt" || state.carveMode === "strip") {
+      state.carveMode = "4view";
+      document.querySelectorAll("[data-carve-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.carveMode === "4view")));
+    }
+    close();
+    recarveIfCustom();
+  });
+})();
+
+// ============================================================================
+// 10. ADJUSTABLE PAPERCRAFT SHEET GENERATOR & EXPORTER
+// ============================================================================
+function extractAllSixOrthoViews(vol) {
+  const { w, h, n, area, occ, rgb } = vol;
+  const make = (cw, ch, sampler) => {
+    const c = document.createElement("canvas");
+    c.width = cw; c.height = ch;
+    const g = c.getContext("2d");
+    const img = g.createImageData(cw, ch);
+    sampler(img.data);
+    g.putImageData(img, 0, 0);
+    return c;
+  };
+
+  const top = make(w, h, (d) => {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      for (let z = n - 1; z >= 0; z--) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = (y * w + x) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  const bottom = make(w, h, (d) => {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      for (let z = 0; z < n; z++) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = ((h - 1 - y) * w + x) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  const front = make(w, n, (d) => {
+    for (let z = 0; z < n; z++) for (let x = 0; x < w; x++) {
+      for (let y = h - 1; y >= 0; y--) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = ((n - 1 - z) * w + x) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  const back = make(w, n, (d) => {
+    for (let z = 0; z < n; z++) for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = ((n - 1 - z) * w + (w - 1 - x)) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  const right = make(h, n, (d) => {
+    for (let z = 0; z < n; z++) for (let y = 0; y < h; y++) {
+      for (let x = w - 1; x >= 0; x--) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = ((n - 1 - z) * h + (h - 1 - y)) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  const left = make(h, n, (d) => {
+    for (let z = 0; z < n; z++) for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = z * area + y * w + x;
+        if (occ[idx]) { const p = ((n - 1 - z) * h + y) * 4; d[p] = rgb[idx * 3]; d[p + 1] = rgb[idx * 3 + 1]; d[p + 2] = rgb[idx * 3 + 2]; d[p + 3] = 255; break; }
+      }
+    }
+  });
+
+  return { top, bottom, front, back, left, right };
+}
+
+function drawGlueTab(g, x0, y0, x1, y1, nx, ny, tabSize) {
+  if (tabSize <= 0) return;
+  const dx = x1 - x0, dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (len < 6) return;
+  const inset = Math.min(tabSize * 0.7, len * 0.22);
+  const ux = dx / len, uy = dy / len;
+  const ax = x0 + ux * inset + nx * tabSize;
+  const ay = y0 + uy * inset + ny * tabSize;
+  const bx = x1 - ux * inset + nx * tabSize;
+  const by = y1 - uy * inset + ny * tabSize;
+
+  g.save();
+  g.fillStyle = "#f4f4f5";
+  g.strokeStyle = "#525252";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(x0, y0);
+  g.lineTo(ax, ay);
+  g.lineTo(bx, by);
+  g.lineTo(x1, y1);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.restore();
+}
+
+function buildPapercraftCanvas(m, basePxScale = 4) {
+  const vol = m.vol;
+  const views = extractAllSixOrthoViews(vol);
+  const gScale = state.paperPartScales.all || 1.0;
+  const pScale = (part) => basePxScale * gScale * (state.paperPartScales[part] || 1.0);
+  const tab = state.paperTabSize;
+  const gap = state.paperGap;
+  const mode = state.paperMode;
+
+  const out = document.createElement("canvas");
+  const g = out.getContext("2d");
+
+  const drawFace = (img, x, y, w, h, label, tabs = []) => {
+    for (const t of tabs) {
+      if (t === "top")    drawGlueTab(g, x, y, x + w, y, 0, -1, tab);
+      if (t === "bottom") drawGlueTab(g, x, y + h, x + w, y + h, 0, 1, tab);
+      if (t === "left")   drawGlueTab(g, x, y, x, y + h, -1, 0, tab);
+      if (t === "right")  drawGlueTab(g, x + w, y, x + w, y + h, 1, 0, tab);
+    }
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, x, y, w, h);
+
+    if (state.paperGuides) {
+      g.save();
+      g.strokeStyle = "#171717";
+      g.lineWidth = 1.2;
+      g.strokeRect(x, y, w, h);
+      g.restore();
+    }
+    if (state.paperLabels) {
+      g.save();
+      g.fillStyle = "#525252";
+      g.font = '500 10px "IBM Plex Mono", monospace';
+      g.fillText(label, x + 3, y + h - 4);
+      g.restore();
+    }
+  };
+
+  // Compute Box Net dimensions
+  const wTop = Math.round(views.top.width * pScale("top"));
+  const hTop = Math.round(views.top.height * pScale("top"));
+  const wBot = Math.round(views.bottom.width * pScale("bottom"));
+  const hBot = Math.round(views.bottom.height * pScale("bottom"));
+  const wFront = Math.round(views.front.width * pScale("front"));
+  const hFront = Math.round(views.front.height * pScale("front"));
+  const wBack = Math.round(views.back.width * pScale("back"));
+  const hBack = Math.round(views.back.height * pScale("back"));
+  const wLeft = Math.round(views.left.width * pScale("left"));
+  const hLeft = Math.round(views.left.height * pScale("left"));
+  const wRight = Math.round(views.right.width * pScale("right"));
+  const hRight = Math.round(views.right.height * pScale("right"));
+
+  const pad = Math.max(24, tab + 16);
+  const netW = wLeft + wFront + wRight + wBack + pad * 2 + gap * 3;
+  const rowH = Math.max(hLeft, hFront, hRight, hBack);
+  const netH = hTop + rowH + hBot + pad * 2 + gap * 2;
+
+  // Compute Slice Layers dimensions if needed
+  const step = Math.max(1, state.paperSliceStep);
+  const sliceIndices = [];
+  for (let z = 0; z < vol.n; z += step) {
+    if (!vol.bounds[z].empty) sliceIndices.push(z);
+  }
+  const sTileW = Math.round(vol.w * basePxScale * gScale);
+  const sTileH = Math.round(vol.h * basePxScale * gScale);
+  const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(Math.max(1, sliceIndices.length)))));
+  const rows = Math.ceil(sliceIndices.length / cols);
+  const layersW = cols * (sTileW + gap) + pad * 2;
+  const layersH = rows * (sTileH + gap + 12) + pad * 2;
+
+  if (mode === "box") {
+    out.width = Math.max(260, netW);
+    out.height = Math.max(160, netH + 26);
+  } else if (mode === "layers") {
+    out.width = Math.max(260, layersW);
+    out.height = Math.max(160, layersH + 26);
+  } else {
+    out.width = Math.max(260, Math.max(netW, layersW));
+    out.height = Math.max(220, netH + layersH + 26);
+  }
+
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, out.width, out.height);
+
+  // Header info
+  g.fillStyle = "#171717";
+  g.font = '600 12px "IBM Plex Sans", sans-serif';
+  g.fillText(`PAPERCRAFT SHEET — ${m.label.toUpperCase()} (${vol.w}×${vol.h}×${vol.n})`, pad, 18);
+
+  let curY = pad + 14;
+
+  if (mode === "box" || mode === "hybrid") {
+    const xLeft = pad;
+    const xFront = xLeft + wLeft + gap;
+    const xRight = xFront + wFront + gap;
+    const xBack = xRight + wRight + gap;
+
+    const yTop = curY;
+    const yMid = yTop + hTop + gap;
+    const yBot = yMid + rowH + gap;
+
+    drawFace(views.top, xFront, yTop, wTop, hTop, "TOP", ["top", "left", "right"]);
+    drawFace(views.left, xLeft, yMid, wLeft, hLeft, "LEFT", ["top", "bottom", "left"]);
+    drawFace(views.front, xFront, yMid, wFront, hFront, "FRONT", []);
+    drawFace(views.right, xRight, yMid, wRight, hRight, "RIGHT", ["top", "bottom"]);
+    drawFace(views.back, xBack, yMid, wBack, hBack, "BACK", ["top", "bottom", "right"]);
+    drawFace(views.bottom, xFront, yBot, wBot, hBot, "BOTTOM", ["bottom", "left", "right"]);
+
+    // Dashed fold lines when gap === 0 or connecting guides
+    if (state.paperGuides) {
+      g.save();
+      g.setLineDash([4, 3]);
+      g.strokeStyle = "#0f766e";
+      g.lineWidth = 1;
+      g.strokeRect(xFront - 2, yTop - 2, wFront + 4, hTop + rowH + hBot + gap * 2 + 4);
+      g.restore();
+    }
+
+    curY = yBot + hBot + pad;
+  }
+
+  if (mode === "layers" || mode === "hybrid") {
+    sliceIndices.forEach((z, i) => {
+      const col = i % cols;
+      const row = (i / cols) | 0;
+      const sx = pad + col * (sTileW + gap);
+      const sy = curY + row * (sTileH + gap + 12);
+
+      // Render slice z onto temporary canvas
+      const sc = document.createElement("canvas");
+      sc.width = vol.w; sc.height = vol.h;
+      const sg = sc.getContext("2d");
+      const sImg = sg.createImageData(vol.w, vol.h);
+      const zBase = z * vol.area;
+      for (let y = 0; y < vol.h; y++) {
+        for (let x = 0; x < vol.w; x++) {
+          const idx = zBase + y * vol.w + x;
+          if (!vol.occ[idx]) continue;
+          const p = (y * vol.w + x) * 4;
+          sImg.data[p] = vol.rgb[idx * 3];
+          sImg.data[p + 1] = vol.rgb[idx * 3 + 1];
+          sImg.data[p + 2] = vol.rgb[idx * 3 + 2];
+          sImg.data[p + 3] = 255;
+        }
+      }
+      sg.putImageData(sImg, 0, 0);
+
+      g.imageSmoothingEnabled = false;
+      g.drawImage(sc, sx, sy, sTileW, sTileH);
+      if (state.paperGuides) {
+        g.strokeStyle = "#525252";
+        g.lineWidth = 1;
+        g.strokeRect(sx, sy, sTileW, sTileH);
+      }
+      if (state.paperLabels) {
+        g.fillStyle = "#525252";
+        g.font = '400 9.5px "IBM Plex Mono", monospace';
+        g.fillText(`Z:${z + 1}`, sx, sy + sTileH + 9);
+      }
+    });
+  }
+
+  return out;
+}
+
+function renderPapercraftPreview() {
+  if (!els.paperPreviewCanvas) return;
+  const m = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  const sheet = buildPapercraftCanvas(m, 2);
+  const pv = els.paperPreviewCanvas;
+  pv.width = sheet.width;
+  pv.height = sheet.height;
+  const pg = pv.getContext("2d");
+  pg.imageSmoothingEnabled = false;
+  pg.drawImage(sheet, 0, 0);
+}
+
+// ============================================================================
+// 11. SIDEBAR TABS, HUD CONTROLS & MULTI-FORMAT EXPORTS
+// ============================================================================
+document.querySelectorAll("[data-sb-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.sbTab;
+    document.querySelectorAll("[data-sb-tab]").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+    document.querySelectorAll(".sb-pane").forEach((p) => p.classList.remove("active"));
+    const pane = document.getElementById(`pane-${tab}`);
+    if (pane) pane.classList.add("active");
+    if (tab === "export") renderPapercraftPreview();
+  });
+});
+
+els.toggleSidebarBtn.addEventListener("click", () => {
+  const collapsed = document.body.classList.toggle("sidebar-collapsed");
+  els.toggleSidebarBtn.setAttribute("aria-pressed", String(!collapsed));
+  state.dirty = true;
+});
+
+document.querySelectorAll("[data-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.mode = btn.dataset.mode;
+    document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    if (state.mode === "scan") state.scanZ = 1;
+    if (state.mode === "exploded") state.explodePhase = 0;
+    state.dirty = true;
+  });
+});
+
+document.querySelectorAll("[data-carve-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.carveMode = btn.dataset.carveMode;
+    document.querySelectorAll("[data-carve-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    recarveIfCustom();
+  });
+});
+
+els.carveSlicesRange.addEventListener("input", () => {
+  state.carveSlices = Number(els.carveSlicesRange.value);
+  els.carveSlicesOut.textContent = String(state.carveSlices);
+  recarveIfCustom();
+});
+els.carveColorsRange.addEventListener("input", () => {
+  state.carveColors = Number(els.carveColorsRange.value);
+  els.carveColorsOut.textContent = String(state.carveColors);
+  recarveIfCustom();
+});
+els.carveBgRange.addEventListener("input", () => {
+  state.carveBgTol = Number(els.carveBgRange.value);
+  els.carveBgOut.textContent = String(state.carveBgTol);
+  recarveIfCustom();
+});
+els.carveRoundChk.addEventListener("change", () => {
+  state.carveRound = els.carveRoundChk.checked;
+  recarveIfCustom();
+});
+document.getElementById("solidPackChk").addEventListener("change", (e) => {
+  state.solidPack = e.target.checked;
+  invalidateModelCache();
+  recarveIfCustom();
+  state.dirty = true;
+});
+els.fillGapsChk.addEventListener("change", () => {
+  state.fillGaps = els.fillGapsChk.checked;
+  recarveIfCustom();
+});
+els.fillGapPassesRange.addEventListener("input", () => {
+  state.fillGapPasses = Number(els.fillGapPassesRange.value);
+  els.fillGapPassesOut.textContent = String(state.fillGapPasses);
+  recarveIfCustom();
+});
+els.fillSymmetryChk.addEventListener("change", () => {
+  state.fillSymmetry = els.fillSymmetryChk.checked;
+  recarveIfCustom();
+});
+
+// Papercraft interactive controls
+els.paperModeSelect.addEventListener("change", () => {
+  state.paperMode = els.paperModeSelect.value;
+  renderPapercraftPreview();
+});
+els.paperPartSelect.addEventListener("change", () => {
+  const part = els.paperPartSelect.value;
+  state.paperSelectedPart = part;
+  const pct = Math.round((state.paperPartScales[part] || 1.0) * 100);
+  setRangeValue(els.paperPartScaleRange, pct);
+  els.paperPartScaleOut.textContent = `${pct}%`;
+});
+els.paperPartScaleRange.addEventListener("input", () => {
+  const pct = Number(els.paperPartScaleRange.value);
+  state.paperPartScales[state.paperSelectedPart] = pct / 100;
+  els.paperPartScaleOut.textContent = `${pct}%`;
+  renderPapercraftPreview();
+});
+els.paperSliceStepRange.addEventListener("input", () => {
+  state.paperSliceStep = Number(els.paperSliceStepRange.value);
+  els.paperSliceStepOut.textContent = String(state.paperSliceStep);
+  renderPapercraftPreview();
+});
+els.paperTabRange.addEventListener("input", () => {
+  state.paperTabSize = Number(els.paperTabRange.value);
+  els.paperTabOut.textContent = String(state.paperTabSize);
+  renderPapercraftPreview();
+});
+els.paperGapRange.addEventListener("input", () => {
+  state.paperGap = Number(els.paperGapRange.value);
+  els.paperGapOut.textContent = String(state.paperGap);
+  renderPapercraftPreview();
+});
+els.paperGuidesChk.addEventListener("change", () => {
+  state.paperGuides = els.paperGuidesChk.checked;
+  renderPapercraftPreview();
+});
+els.paperLabelsChk.addEventListener("change", () => {
+  state.paperLabels = els.paperLabelsChk.checked;
+  renderPapercraftPreview();
+});
+els.exportPapercraftBtn.addEventListener("click", () => {
+  const m = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  const mult = Math.max(4, state.exportScale);
+  const sheet = buildPapercraftCanvas(m, mult);
+  triggerDownload(sheet.toDataURL("image/png"), `${m.vol.name}-papercraft-${state.paperMode}-${mult}x.png`);
+});
+
+els.play.addEventListener("click", () => {
+  state.playing = !state.playing;
+  syncPlayUI();
+  state.dirty = true;
+});
+
+els.angle.addEventListener("input", () => {
+  state.angle = Number(els.angle.value);
+  syncYawUI(state.angle);
+  state.playing = false;
+  syncPlayUI();
+  state.dirty = true;
+});
+els.sbYaw.addEventListener("input", () => {
+  state.angle = Number(els.sbYaw.value);
+  syncYawUI(state.angle);
+  state.playing = false;
+  syncPlayUI();
+  state.dirty = true;
+});
+els.pitch.addEventListener("input", () => {
+  state.pitch = Number(els.pitch.value);
+  syncPitchUI(state.pitch);
+  state.dirty = true;
+});
+els.bottomPitch.addEventListener("input", () => {
+  state.pitch = Number(els.bottomPitch.value);
+  syncPitchUI(state.pitch);
+  state.dirty = true;
+});
+els.spinVertChk.addEventListener("change", () => {
+  state.spinVertical = els.spinVertChk.checked;
+  state.dirty = true;
+});
+
+els.modelRot.addEventListener("input", () => {
+  setSelectedModelRotation(Number(els.modelRot.value));
+});
+els.modelPitch.addEventListener("input", () => {
+  setSelectedModelPitch(Number(els.modelPitch.value));
+});
+els.modelRotStepBtn.addEventListener("click", () => {
+  const sel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  setSelectedModelRotation(sel.rotOffset + 90);
+});
+els.modelPitchStepBtn.addEventListener("click", () => {
+  const sel = MODELS[state.selectedId] || MODELS[state.activeModel] || MODELS.newsbox;
+  setSelectedModelPitch((sel.pitchOffset || 0) + 90);
+});
+
+els.scale.addEventListener("input", () => {
+  state.scale = Number(els.scale.value);
+  els.scaleOut.textContent = `${state.scale}x`;
+  state.dirty = true;
+});
+els.spacing.addEventListener("input", () => {
+  state.spacing = Number(els.spacing.value);
+  els.spacingOut.textContent = state.spacing.toFixed(1);
+  state.dirty = true;
+});
+els.fov.addEventListener("input", () => {
+  state.fov = Number(els.fov.value);
+  els.fovOut.textContent = String(state.fov);
+  state.dirty = true;
+});
+els.dof.addEventListener("input", () => {
+  state.dofStrength = Number(els.dof.value);
+  state.dirty = true;
+});
+els.dofChk.addEventListener("change", () => {
+  state.dofEnabled = els.dofChk.checked;
+  state.dirty = true;
+});
+els.time.addEventListener("input", () => {
+  state.timeOfDay = Number(els.time.value);
+  updateStageTheme();
+  state.dirty = true;
+});
+els.sun.addEventListener("input", () => {
+  state.sunAngle = Number(els.sun.value);
+  state.dirty = true;
+});
+els.tex.addEventListener("change", () => { state.textureEnabled = els.tex.checked; state.dirty = true; });
+els.plane.addEventListener("change", () => { state.planeEnabled = els.plane.checked; state.dirty = true; });
+els.refl.addEventListener("change", () => { state.reflectionEnabled = els.refl.checked; state.dirty = true; });
+els.bloom.addEventListener("change", () => { state.bloomEnabled = els.bloom.checked; state.dirty = true; });
+els.bloomRange.addEventListener("input", () => { state.bloomStrength = Number(els.bloomRange.value); state.dirty = true; });
+els.light.addEventListener("change", () => { state.lighting = els.light.checked; state.dirty = true; });
+els.shadow.addEventListener("change", () => { state.shadow = els.shadow.checked; state.dirty = true; });
+els.outline.addEventListener("change", () => { state.outline = els.outline.checked; state.dirty = true; });
+
+function resetCameraAndStage() {
+  resetModelPositions();
+  state.angle = 34;
+  state.pitch = 62;
+  state.fov = 22;
+  state.scale = 6;
+  syncYawUI(34);
+  syncPitchUI(62);
+  setRangeValue(els.fov, 22);
+  els.fovOut.textContent = "22";
+  setRangeValue(els.scale, 6);
+  els.scaleOut.textContent = "6x";
+  state.dirty = true;
+}
+
+document.getElementById("resetPosBtn").addEventListener("click", resetCameraAndStage);
+document.getElementById("camResetPillBtn").addEventListener("click", resetCameraAndStage);
+
+function toggleChromeless(force) {
+  const next = typeof force === "boolean" ? force : !document.body.classList.contains("chromeless");
+  document.body.classList.toggle("chromeless", next);
+  state.dirty = true;
+}
+els.hideHudBtn.addEventListener("click", () => toggleChromeless(true));
+els.showHudBtn.addEventListener("click", () => toggleChromeless(false));
+
+document.querySelectorAll("[data-exp-scale]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.exportScale = Number(btn.dataset.expScale);
+    document.querySelectorAll("[data-exp-scale]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  });
+});
+
+function triggerDownload(url, filename) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+}
+
+function upscaleNearest(srcCanvas, mult) {
+  if (mult <= 1) return srcCanvas;
+  const out = document.createElement("canvas");
+  out.width = srcCanvas.width * mult;
+  out.height = srcCanvas.height * mult;
+  const g = out.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.drawImage(srcCanvas, 0, 0, out.width, out.height);
+  return out;
+}
+
+// ============================================================================
+// 12. 3D MESH & VOXEL EXPORTERS (.GLB, .BBMODEL, .OBJ, .VOX)
+// ============================================================================
+function buildCulledMeshData(vol) {
+  const { w, h, n, area, occ, rgb } = vol;
+  const at = (x, y, z) => (x >= 0 && x < w && y >= 0 && y < h && z >= 0 && z < n) ? occ[z * area + y * w + x] : 0;
+  const cx = w * 0.5, cy = h * 0.5;
+  const s = 0.05;
+
+  const faces = [
+    { d: [1, 0, 0],  n: [1, 0, 0],  v: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]] },
+    { d: [-1, 0, 0], n: [-1, 0, 0], v: [[0,0,1],[0,1,1],[0,1,0],[0,0,0]] },
+    { d: [0, 0, 1],  n: [0, 1, 0],  v: [[0,1,1],[1,1,1],[1,1,0],[0,1,0]] },
+    { d: [0, 0, -1], n: [0, -1, 0], v: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]] },
+    { d: [0, 1, 0],  n: [0, 0, 1],  v: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]] },
+    { d: [0, -1, 0], n: [0, 0, -1], v: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]] },
+  ];
+
+  const posList = [];
+  const normList = [];
+  const colList = [];
+  const idxList = [];
+  let vCount = 0;
+
+  for (let z = 0; z < n; z++) {
+    const zBase = z * area;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = zBase + y * w + x;
+        if (!occ[idx]) continue;
+        const r = rgb[idx * 3] / 255;
+        const g = rgb[idx * 3 + 1] / 255;
+        const b = rgb[idx * 3 + 2] / 255;
+        const lr = Math.pow(r, 2.2), lg = Math.pow(g, 2.2), lb = Math.pow(b, 2.2);
+
+        for (const f of faces) {
+          if (at(x + f.d[0], y + f.d[1], z + f.d[2])) continue;
+          for (const corner of f.v) {
+            posList.push((x + corner[0] - cx) * s, (z + corner[1]) * s, (y + corner[2] - cy) * s);
+            normList.push(f.n[0], f.n[1], f.n[2]);
+            colList.push(lr, lg, lb);
+          }
+          idxList.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
+          vCount += 4;
+        }
+      }
+    }
+  }
+  return {
+    positions: new Float32Array(posList),
+    normals: new Float32Array(normList),
+    colors: new Float32Array(colList),
+    indices: new Uint32Array(idxList),
+    vertexCount: vCount,
+    indexCount: idxList.length,
+  };
+}
+
+function exportGLB(vol, filename) {
+  const mesh = buildCulledMeshData(vol);
+  if (mesh.vertexCount === 0) return;
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const px = mesh.positions[i], py = mesh.positions[i + 1], pz = mesh.positions[i + 2];
+    if (px < minX) minX = px; if (px > maxX) maxX = px;
+    if (py < minY) minY = py; if (py > maxY) maxY = py;
+    if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+  }
+
+  const posBytes = mesh.positions.byteLength;
+  const normBytes = mesh.normals.byteLength;
+  const colBytes = mesh.colors.byteLength;
+  const idxBytes = mesh.indices.byteLength;
+  const binLen = posBytes + normBytes + colBytes + idxBytes;
+  const binPadded = (binLen + 3) & ~3;
+
+  const gltf = {
+    asset: { version: "2.0", generator: "Sprite Stack Studio" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: vol.name }],
+    meshes: [{
+      name: vol.name,
+      primitives: [{
+        attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 },
+        indices: 3,
+        material: 0,
+      }],
+    }],
+    materials: [{
+      name: "VoxelMaterial",
+      pbrMetallicRoughness: { metallicFactor: 0.08, roughnessFactor: 0.65 },
+    }],
+    buffers: [{ byteLength: binPadded }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes, target: 34962 },
+      { buffer: 0, byteOffset: posBytes, byteLength: normBytes, target: 34962 },
+      { buffer: 0, byteOffset: posBytes + normBytes, byteLength: colBytes, target: 34962 },
+      { buffer: 0, byteOffset: posBytes + normBytes + colBytes, byteLength: idxBytes, target: 34963 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: mesh.vertexCount, type: "VEC3", min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+      { bufferView: 1, componentType: 5126, count: mesh.vertexCount, type: "VEC3" },
+      { bufferView: 2, componentType: 5126, count: mesh.vertexCount, type: "VEC3" },
+      { bufferView: 3, componentType: 5125, count: mesh.indexCount, type: "SCALAR" },
+    ],
+  };
+
+  const jsonStr = JSON.stringify(gltf);
+  const jsonBytes = new TextEncoder().encode(jsonStr);
+  const jsonPadded = (jsonBytes.length + 3) & ~3;
+  const totalBytes = 12 + 8 + jsonPadded + 8 + binPadded;
+
+  const buf = new ArrayBuffer(totalBytes);
+  const view = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalBytes, true);
+
+  view.setUint32(12, jsonPadded, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  u8.set(jsonBytes, 20);
+  for (let i = jsonBytes.length; i < jsonPadded; i++) u8[20 + i] = 0x20;
+
+  const binOff = 20 + jsonPadded;
+  view.setUint32(binOff, binPadded, true);
+  view.setUint32(binOff + 4, 0x004e4942, true);
+  const dataStart = binOff + 8;
+  u8.set(new Uint8Array(mesh.positions.buffer), dataStart);
+  u8.set(new Uint8Array(mesh.normals.buffer), dataStart + posBytes);
+  u8.set(new Uint8Array(mesh.colors.buffer), dataStart + posBytes + normBytes);
+  u8.set(new Uint8Array(mesh.indices.buffer), dataStart + posBytes + normBytes + colBytes);
+
+  const blob = new Blob([buf], { type: "model/gltf-binary" });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, filename);
+  URL.revokeObjectURL(url);
+}
+
+function exportBBModel(vol, filename) {
+  const { w, h, n, area, occ, rgb } = vol;
+  const at = (x, y, z) => (x >= 0 && x < w && y >= 0 && y < h && z >= 0 && z < n) ? occ[z * area + y * w + x] : 0;
+
+  const palMap = new Map();
+  const palColors = [];
+  for (let i = 0; i < n * area; i++) {
+    if (!occ[i]) continue;
+    const key = (rgb[i * 3] << 16) | (rgb[i * 3 + 1] << 8) | rgb[i * 3 + 2];
+    if (!palMap.has(key)) {
+      palMap.set(key, palColors.length);
+      palColors.push([rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]]);
+    }
+  }
+  const texDim = Math.max(16, Math.ceil(Math.sqrt(Math.max(1, palColors.length))));
+  const texCanvas = document.createElement("canvas");
+  texCanvas.width = texDim;
+  texCanvas.height = texDim;
+  const tg = texCanvas.getContext("2d");
+  palColors.forEach(([r, g, b], idx) => {
+    tg.fillStyle = `rgb(${r},${g},${b})`;
+    tg.fillRect(idx % texDim, (idx / texDim) | 0, 1, 1);
+  });
+
+  const elements = [];
+  const children = [];
+  const cx = w * 0.5, cy = h * 0.5;
+
+  for (let z = 0; z < n; z++) {
+    const zBase = z * area;
+    for (let y = 0; y < h; y++) {
+      let x = 0;
+      while (x < w) {
+        const idx = zBase + y * w + x;
+        const isSurface = occ[idx] && !(at(x - 1, y, z) && at(x + 1, y, z) && at(x, y - 1, z) && at(x, y + 1, z) && at(x, y, z - 1) && at(x, y, z + 1));
+        if (!isSurface) { x++; continue; }
+        const colKey = (rgb[idx * 3] << 16) | (rgb[idx * 3 + 1] << 8) | rgb[idx * 3 + 2];
+        let xEnd = x + 1;
+        while (xEnd < w) {
+          const nIdx = zBase + y * w + xEnd;
+          const nSurf = occ[nIdx] && !(at(xEnd - 1, y, z) && at(xEnd + 1, y, z) && at(xEnd, y - 1, z) && at(xEnd, y + 1, z) && at(xEnd, y, z - 1) && at(xEnd, y, z + 1));
+          const nKey = (rgb[nIdx * 3] << 16) | (rgb[nIdx * 3 + 1] << 8) | rgb[nIdx * 3 + 2];
+          if (!nSurf || nKey !== colKey) break;
+          xEnd++;
+        }
+
+        const pIdx = palMap.get(colKey) || 0;
+        const u0 = (pIdx % texDim) + 0.1, v0 = ((pIdx / texDim) | 0) + 0.1;
+        const uv = [u0, v0, u0 + 0.8, v0 + 0.8];
+        const uuid = `v-${z}-${y}-${x}`;
+        elements.push({
+          name: `slice_${z}_${y}_${x}`,
+          box_uv: false,
+          rescale: false,
+          locked: false,
+          from: [x - cx, z, y - cy],
+          to: [xEnd - cx, z + 1, y + 1 - cy],
+          autouv: 0,
+          color: pIdx % 8,
+          origin: [0, 0, 0],
+          faces: {
+            north: { uv, texture: 0 },
+            east:  { uv, texture: 0 },
+            south: { uv, texture: 0 },
+            west:  { uv, texture: 0 },
+            up:    { uv, texture: 0 },
+            down:  { uv, texture: 0 },
+          },
+          type: "cube",
+          uuid,
+        });
+        children.push(uuid);
+        x = xEnd;
+      }
+    }
+  }
+
+  const bbmodel = {
+    meta: { format_version: "4.10", model_format: "free", box_uv: false },
+    name: vol.name,
+    model_identifier: vol.name,
+    visible_box: [w, n, h],
+    variable_placeholders: "",
+    resolution: { width: texDim, height: texDim },
+    elements,
+    outliner: [{ name: vol.name, origin: [0, 0, 0], color: 0, uuid: "root-group", export: true, isOpen: true, locked: false, visibility: true, children }],
+    textures: [{
+      path: `${vol.name}.png`,
+      name: `${vol.name}.png`,
+      folder: "",
+      namespace: "",
+      id: "0",
+      particle: true,
+      render_mode: "default",
+      visible: true,
+      mode: "bitmap",
+      saved: true,
+      uuid: "tex-0",
+      source: texCanvas.toDataURL("image/png"),
+    }],
+  };
+
+  const blob = new Blob([JSON.stringify(bbmodel, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, filename);
+  URL.revokeObjectURL(url);
+}
+
+function exportOBJ(vol, filename) {
+  const mesh = buildCulledMeshData(vol);
+  const lines = [`# Sprite Stack Studio OBJ (${vol.name})`, `o ${vol.name}`];
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const r = Math.pow(mesh.colors[i], 1 / 2.2).toFixed(4);
+    const g = Math.pow(mesh.colors[i + 1], 1 / 2.2).toFixed(4);
+    const b = Math.pow(mesh.colors[i + 2], 1 / 2.2).toFixed(4);
+    lines.push(`v ${mesh.positions[i].toFixed(4)} ${mesh.positions[i + 1].toFixed(4)} ${mesh.positions[i + 2].toFixed(4)} ${r} ${g} ${b}`);
+  }
+  for (let i = 0; i < mesh.normals.length; i += 3) {
+    lines.push(`vn ${mesh.normals[i]} ${mesh.normals[i + 1]} ${mesh.normals[i + 2]}`);
+  }
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i] + 1, b = mesh.indices[i + 1] + 1, c = mesh.indices[i + 2] + 1;
+    lines.push(`f ${a}//${a} ${b}//${b} ${c}//${c}`);
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, filename);
+  URL.revokeObjectURL(url);
+}
+
+function exportVOX(vol, filename) {
+  const sx = Math.min(255, vol.w), sy = Math.min(255, vol.h), sz = Math.min(255, vol.n);
+  const palMap = new Map();
+  const pal = [[0, 0, 0, 255]];
+  const voxels = [];
+
+  for (let z = 0; z < sz; z++) {
+    const zBase = z * vol.area;
+    for (let y = 0; y < sy; y++) {
+      for (let x = 0; x < sx; x++) {
+        const idx = zBase + y * vol.w + x;
+        if (!vol.occ[idx]) continue;
+        const r = vol.rgb[idx * 3], g = vol.rgb[idx * 3 + 1], b = vol.rgb[idx * 3 + 2];
+        const key = (r << 16) | (g << 8) | b;
+        let cIdx = palMap.get(key);
+        if (cIdx === undefined) {
+          if (pal.length < 255) {
+            cIdx = pal.length;
+            palMap.set(key, cIdx);
+            pal.push([r, g, b, 255]);
+          } else {
+            cIdx = 1;
+          }
+        }
+        voxels.push([x, sy - 1 - y, z, cIdx]);
+      }
+    }
+  }
+
+  const sizeChunkBytes = 12;
+  const xyziChunkBytes = 4 + voxels.length * 4;
+  const rgbaChunkBytes = 256 * 4;
+  const mainChildrenBytes = (12 + sizeChunkBytes) + (12 + xyziChunkBytes) + (12 + rgbaChunkBytes);
+  const totalBytes = 8 + 12 + mainChildrenBytes;
+
+  const buf = new ArrayBuffer(totalBytes);
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  const writeTag = (off, str) => { for (let i = 0; i < 4; i++) u8[off + i] = str.charCodeAt(i); };
+
+  writeTag(0, "VOX ");
+  dv.setInt32(4, 150, true);
+  writeTag(8, "MAIN");
+  dv.setInt32(12, 0, true);
+  dv.setInt32(16, mainChildrenBytes, true);
+
+  let off = 20;
+  writeTag(off, "SIZE"); dv.setInt32(off + 4, sizeChunkBytes, true); dv.setInt32(off + 8, 0, true);
+  dv.setInt32(off + 12, sx, true); dv.setInt32(off + 16, sy, true); dv.setInt32(off + 20, sz, true);
+  off += 24;
+
+  writeTag(off, "XYZI"); dv.setInt32(off + 4, xyziChunkBytes, true); dv.setInt32(off + 8, 0, true);
+  dv.setInt32(off + 12, voxels.length, true);
+  off += 16;
+  for (let i = 0; i < voxels.length; i++) {
+    u8[off++] = voxels[i][0];
+    u8[off++] = voxels[i][1];
+    u8[off++] = voxels[i][2];
+    u8[off++] = voxels[i][3];
+  }
+
+  writeTag(off, "RGBA"); dv.setInt32(off + 4, rgbaChunkBytes, true); dv.setInt32(off + 8, 0, true);
+  off += 12;
+  for (let i = 1; i <= 256; i++) {
+    const c = pal[i] || [0, 0, 0, 255];
+    u8[off++] = c[0]; u8[off++] = c[1]; u8[off++] = c[2]; u8[off++] = c[3];
+  }
+
+  const blob = new Blob([buf], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, filename);
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById("dlTplBtn").addEventListener("click", () => {
+  triggerDownload(MODELS.template.refs.stripCanvas.toDataURL("image/png"), "template-24slices-24x24.png");
+});
+
+document.querySelectorAll("[data-export]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const type = btn.dataset.export;
+    const m = MODELS[state.selectedId] || MODELS.newsbox;
+    const mult = state.exportScale;
+    const slug = m.vol.name;
+
+    if (type === "frame") {
+      const buf = rasterizeStackIntoScratch({
+        vol: m.vol,
+        angleDeg: state.angle + m.rotOffset,
+        pitchDeg: state.pitch + (m.pitchOffset || 0),
+        spacing: state.spacing,
+        maxSlices: m.vol.n,
+        shadow: state.shadow,
+        outline: state.outline,
+        isExport: true,
+      });
+      const padBottom = state.reflectionEnabled ? Math.round(scratch.baseY * 0.72) : 0;
+      const comp = document.createElement("canvas");
+      comp.width = buf.width;
+      comp.height = buf.height + padBottom;
+      const cg = comp.getContext("2d");
+      cg.imageSmoothingEnabled = false;
+      if (state.reflectionEnabled) drawFloorReflection(cg, buf, 0, 0, 1, scratch.baseY, 0.28);
+      cg.drawImage(buf, 0, 0);
+      triggerDownload(upscaleNearest(comp, mult).toDataURL("image/png"), `${slug}-${Math.round(state.angle)}deg-${mult}x.png`);
+    } else if (type === "stage") {
+      drawFrame();
+      triggerDownload(canvas.toDataURL("image/png"), `sprite-stack-stage.png`);
+    } else if (type === "sheet16" || type === "sheet32") {
+      const dirs = type === "sheet16" ? 16 : 32;
+      const frames = [];
+      for (let i = 0; i < dirs; i++) {
+        const buf = rasterizeStackIntoScratch({
+          vol: m.vol,
+          angleDeg: (i * 360) / dirs,
+          pitchDeg: state.pitch + (m.pitchOffset || 0),
+          spacing: state.spacing,
+          maxSlices: m.vol.n,
+          shadow: state.shadow,
+          outline: state.outline,
+          dofEnabled: false,
+          isExport: true,
+        });
+        const copy = document.createElement("canvas");
+        copy.width = buf.width;
+        copy.height = buf.height;
+        copy.getContext("2d").drawImage(buf, 0, 0);
+        frames.push(copy);
+      }
+      const fw = frames[0].width, fh = frames[0].height;
+      const sheet = document.createElement("canvas");
+      sheet.width = fw * dirs;
+      sheet.height = fh;
+      const sg = sheet.getContext("2d");
+      sg.imageSmoothingEnabled = false;
+      frames.forEach((f, i) => sg.drawImage(f, i * fw, 0));
+      triggerDownload(upscaleNearest(sheet, Math.min(4, mult)).toDataURL("image/png"), `${slug}-${dirs}dir-${Math.min(4, mult)}x.png`);
+    } else if (type === "strip") {
+      triggerDownload(m.refs.stripCanvas.toDataURL("image/png"), `${slug}-strip-${m.vol.n}slices.png`);
+    } else if (type === "normals") {
+      triggerDownload(m.refs.normCanvas.toDataURL("image/png"), `${slug}-normals-${m.vol.n}slices.png`);
+    } else if (type === "views4") {
+      const r = m.refs;
+      const pad = 8;
+      const vw = r.topCanvas.width + r.sideCanvas.width + r.frontCanvas.width + r.backCanvas.width + pad * 5;
+      const vh = Math.max(r.topCanvas.height, r.sideCanvas.height, r.frontCanvas.height, r.backCanvas.height) + pad * 2;
+      const bp = document.createElement("canvas");
+      bp.width = vw; bp.height = vh;
+      const bg = bp.getContext("2d");
+      bg.imageSmoothingEnabled = false;
+      bg.fillStyle = "#ffffff";
+      bg.fillRect(0, 0, vw, vh);
+      let x = pad;
+      for (const c of [r.topCanvas, r.sideCanvas, r.frontCanvas, r.backCanvas]) {
+        bg.drawImage(c, x, Math.floor((vh - c.height) * 0.5));
+        x += c.width + pad;
+      }
+      triggerDownload(upscaleNearest(bp, mult).toDataURL("image/png"), `${slug}-4views-${mult}x.png`);
+    } else if (type === "glb") {
+      exportGLB(m.vol, `${slug}-${m.vol.n}slices.glb`);
+    } else if (type === "bbmodel") {
+      exportBBModel(m.vol, `${slug}.bbmodel`);
+    } else if (type === "obj") {
+      exportOBJ(m.vol, `${slug}.obj`);
+    } else if (type === "vox") {
+      exportVOX(m.vol, `${slug}.vox`);
+    } else if (type === "json") {
+      const voxels = [];
+      const { w, h, n, area, occ, rgb } = m.vol;
+      for (let z = 0; z < n; z++) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const idx = z * area + y * w + x;
+            if (!occ[idx]) continue;
+            voxels.push({ x, y, z, r: rgb[idx * 3], g: rgb[idx * 3 + 1], b: rgb[idx * 3 + 2] });
+          }
+        }
+      }
+      const payload = JSON.stringify({ name: slug, dimensions: { w, h, slices: n }, voxelCount: voxels.length, voxels });
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, `${slug}-voxels.json`);
+      URL.revokeObjectURL(url);
+    }
+  });
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    els.play.click();
+  } else if (e.code === "KeyH") {
+    e.preventDefault();
+    toggleChromeless();
+  } else if (e.code === "KeyR") {
+    e.preventDefault();
+    resetCameraAndStage();
+  } else if (e.code === "KeyW" || e.code === "ArrowUp") {
+    camKeys.up = true;
+  } else if (e.code === "KeyS" || e.code === "ArrowDown") {
+    camKeys.down = true;
+  } else if (e.code === "KeyA" || e.code === "ArrowLeft") {
+    camKeys.left = true;
+  } else if (e.code === "KeyD" || e.code === "ArrowRight") {
+    camKeys.right = true;
+  } else if (e.code === "KeyQ") {
+    camKeys.spinL = true;
+  } else if (e.code === "KeyE") {
+    camKeys.spinR = true;
+  } else if (e.code === "KeyZ") {
+    camKeys.tiltD = true;
+  } else if (e.code === "KeyX") {
+    camKeys.tiltU = true;
+  } else if (e.key === "=" || e.key === "+") {
+    state.scale = Math.min(100, state.scale + (state.scale >= 20 ? 4 : 1));
+    setRangeValue(els.scale, state.scale);
+    els.scaleOut.textContent = `${state.scale}x`;
+    state.dirty = true;
+  } else if (e.key === "-" || e.key === "_") {
+    state.scale = Math.max(1, state.scale - (state.scale >= 20 ? 4 : 1));
+    setRangeValue(els.scale, state.scale);
+    els.scaleOut.textContent = `${state.scale}x`;
+    state.dirty = true;
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  if (e.code === "KeyW" || e.code === "ArrowUp") camKeys.up = false;
+  if (e.code === "KeyS" || e.code === "ArrowDown") camKeys.down = false;
+  if (e.code === "KeyA" || e.code === "ArrowLeft") camKeys.left = false;
+  if (e.code === "KeyD" || e.code === "ArrowRight") camKeys.right = false;
+  if (e.code === "KeyQ") camKeys.spinL = false;
+  if (e.code === "KeyE") camKeys.spinR = false;
+  if (e.code === "KeyZ") camKeys.tiltD = false;
+  if (e.code === "KeyX") camKeys.tiltU = false;
+});
+
+window.addEventListener("resize", () => { state.dirty = true; });
+
+// Initialize all minimal slider fill bars, theme, papercraft preview, and animation loop
+document.querySelectorAll('input[type="range"]').forEach(syncSliderFill);
+syncPlayUI();
+syncYawUI(state.angle);
+syncPitchUI(state.pitch);
+syncModelRotUI();
+updateStageTheme();
+renderPapercraftPreview();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
